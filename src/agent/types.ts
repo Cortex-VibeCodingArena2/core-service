@@ -68,35 +68,3 @@ export interface LlmClient {
   /** Un appel au modèle. Émet le texte au fil de l'eau, puis les appels d'outils complets, puis l'usage. */
   stream(request: LlmRequest): AsyncIterable<LlmChunk>;
 }
-
-// --- Challenger (vérificateur indépendant sur OpenAI) ---
-
-export type ClaimStatus = 'confirmé' | 'contradiction' | 'non_verifiable';
-
-export type ChallengeClaim = {
-  claim: string;
-  status: ClaimStatus;
-  evidence?: string;
-};
-
-export type ChallengeVerdict = {
-  status: ClaimStatus;
-  severity: 'info' | 'warning' | 'critical';
-  escalateToDpo: boolean;
-  dpoContact: string | null;
-  legalArticle: string | null;
-  claims: ChallengeClaim[];
-  summary: string;
-  provider: 'openai' | 'fake';
-};
-
-export interface ChallengerClient {
-  verify(input: {
-    question: string;
-    answer: string;
-    sources: Array<{ id: string; documentKey: string; title: string | null; contentType: string }>;
-    legalPassages: Passage[];
-    internalPassages: Passage[];
-    signal?: AbortSignal;
-  }): Promise<ChallengeVerdict>;
-}

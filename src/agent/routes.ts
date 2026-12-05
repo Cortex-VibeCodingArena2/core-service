@@ -4,17 +4,15 @@ import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
 import { getCostInsights } from '../cache/stats.js';
 import type { KnowledgeStore } from '../rag/types.js';
-import { createFakeChallenger } from './challenger.js';
 import { DEMO_PAGE } from './demo-page.js';
 import { FAKE_PASSAGES } from './fake-rag-data.js';
 import { runAgent } from './loop.js';
 import { resolveProfile } from './profiles.js';
-import type { ChallengerClient, LlmClient, SearchKnowledge } from './types.js';
+import type { LlmClient, SearchKnowledge } from './types.js';
 
 export type AgentDeps = {
   llm: LlmClient;
   search: SearchKnowledge;
-  challenger?: ChallengerClient;
   store?: KnowledgeStore;
 };
 
@@ -25,11 +23,6 @@ const chatBody = z.object({
   message: z.string().trim().min(1).max(4_000).optional(),
   skills: z.array(z.string().max(40)).max(10).default([]),
 }).refine((b) => b.messages !== undefined || b.message !== undefined, 'messages ou message requis');
-
-const challengeBody = z.object({
-  text: z.string().trim().min(1).max(8_000),
-  question: z.string().trim().max(4_000).optional(),
-});
 
 const deduplicateBody = z.object({
   title: z.string().trim().min(1).max(500),
@@ -47,7 +40,6 @@ function identityOf(c: { req: { header: (name: string) => string | undefined } }
 
 export function agentRoutes(deps: AgentDeps) {
   const app = new Hono();
-  const challenger = deps.challenger ?? createFakeChallenger();
 
   app.post('/chat', bodyLimit({ maxSize: 256 * 1024, onError: (c) => c.json({ error: 'request_too_large' }, 413) }), async (c) => {
     // Identité posée par la gateway : on lui fait confiance car le core n'est pas exposé publiquement.
@@ -62,7 +54,6 @@ export function agentRoutes(deps: AgentDeps) {
     const message = body.message ?? (last?.role === 'user' ? last.content.trim() : '');
     if (!message) return c.json({ error: 'invalid_body', issues: ['le dernier message doit venir de l\'utilisateur'] }, 400);
     const history = body.message !== undefined ? all : all.slice(0, -1);
-    const user = { id: profile.id, email: profile.email, domain: profile.domain, role: profile.role };
 
     c.header('Cache-Control', 'no-store');
     return streamSSE(c, async (stream) => {
@@ -73,22 +64,9 @@ export function agentRoutes(deps: AgentDeps) {
           if (event.type === 'delta') await stream.writeSSE({ event: 'delta', data: JSON.stringify({ text: event.text }) });
           else if (event.type === 'tool') await stream.writeSSE({ event: 'tool', data: JSON.stringify({ name: event.name, summary: event.summary }) });
           else {
-            const [internalPassages, legalPassages] = await Promise.all([
-              deps.search({ query: message, user, k: 4, filters: { corpus: 'internal' } }),
-              deps.search({ query: message, user, k: 4, filters: { corpus: 'legal' } }),
-            ]);
-            const challenge = await challenger.verify({
-              question: message,
-              answer: event.answer,
-              sources: event.sources,
-              internalPassages,
-              legalPassages,
-              signal: abort.signal,
-            });
-            await stream.writeSSE({ event: 'challenge', data: JSON.stringify(challenge) });
             await stream.writeSSE({
               event: 'done',
-              data: JSON.stringify({ sources: event.sources, skills: event.skills, cached: event.cached, usage: event.usage, challenge }),
+              data: JSON.stringify({ sources: event.sources, skills: event.skills, cached: event.cached, usage: event.usage }),
             });
           }
         }
@@ -98,28 +76,6 @@ export function agentRoutes(deps: AgentDeps) {
         await stream.writeSSE({ event: 'error', data: JSON.stringify({ error: 'agent_failed' }) });
       }
     });
-  });
-
-  app.post('/challenge', bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json({ error: 'request_too_large' }, 413) }), async (c) => {
-    const profile = identityOf(c);
-    if (!profile) return c.json({ error: 'unauthenticated' }, 401);
-    const parsed = challengeBody.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ error: 'invalid_body' }, 400);
-    const user = { id: profile.id, email: profile.email, domain: profile.domain, role: profile.role };
-    const [internalPassages, legalPassages] = await Promise.all([
-      deps.search({ query: parsed.data.text, user, k: 5, filters: { corpus: 'internal' } }),
-      deps.search({ query: parsed.data.text, user, k: 5, filters: { corpus: 'legal' } }),
-    ]);
-    const verdict = await challenger.verify({
-      question: parsed.data.question ?? parsed.data.text,
-      answer: parsed.data.text,
-      sources: [...internalPassages, ...legalPassages].slice(0, 4).map((p, i) => ({
-        id: `S${i + 1}`, documentKey: p.documentKey, title: p.title, contentType: p.contentType,
-      })),
-      internalPassages,
-      legalPassages,
-    });
-    return c.json(verdict);
   });
 
   app.get('/insights/costs', (c) => c.json(getCostInsights()));

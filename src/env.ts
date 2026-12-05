@@ -23,11 +23,6 @@ export const coreEnv = z.object({
   LLM_API_KEY: optionalSecret,
   LLM_MODEL: z.string().min(1).default('mistral-medium-latest'),
   LLM_BASE_URL: z.url({ protocol: /^https?$/ }).default('https://api.mistral.ai/v1'),
-  // Challenger (vérificateur indépendant sur OpenAI / clé Codex)
-  CHALLENGER_PROVIDER: z.enum(['openai', 'fake']).optional(), // défaut : openai si OPENAI_API_KEY est présent, sinon fake
-  OPENAI_API_KEY: optionalSecret,
-  OPENAI_MODEL: z.string().min(1).default('gpt-4o-mini'),
-  OPENAI_BASE_URL: z.url({ protocol: /^https?$/ }).default('https://api.openai.com/v1'),
   // Prix en euros par million de tokens, pour le skill `tresorier` (cache facturé à 10 % chez Mistral).
   LLM_PRICE_INPUT_PER_MTOK: z.coerce.number().nonnegative().default(0.4),
   LLM_PRICE_OUTPUT_PER_MTOK: z.coerce.number().nonnegative().default(2),
