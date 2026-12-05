@@ -1,20 +1,34 @@
+import { demoCompany, demoPersonas } from '../demo-data.js';
 import type { UserProfile } from './types.js';
 
-// Profils de démo alignés sur l'entreprise du front et le JWT émis par authentication-service.
+// Profils de démo lus dans le repo `demo-data` (alignés avec authentication-service, integration-service et le front).
 // La gateway transmet x-user-id, x-user-role et x-user-email issus du JWT vérifié.
-export const DEMO_DOMAIN = 'cortex-demo.fr';
+export const DEMO_DOMAIN = demoCompany()?.domain ?? 'cortex-demo.fr';
 
 const demo = (id: string, name: string, local: string, role: string, team: string): UserProfile => ({
   id, name, role, team, email: `${local}@${DEMO_DOMAIN}`, domain: DEMO_DOMAIN,
 });
 
-export const DEMO_PROFILES: Record<string, UserProfile> = Object.fromEntries([
+const FALLBACK_PROFILES: UserProfile[] = [
   demo('alexandre', 'Alexandre', 'alexandre', 'direction', 'Direction'),
-  demo('claire', 'Claire', 'claire', 'finance', 'Finance'),
-  demo('thomas', 'Thomas', 'thomas', 'tech', 'Tech'),
-  demo('camille', 'Camille', 'camille', 'dpo', 'RH / Juridique'),
+  demo('claire', 'Claire Laurent', 'claire', 'finance', 'Finance'),
+  demo('thomas', 'Thomas Bernard', 'thomas', 'tech', 'Tech'),
+  demo('camille', 'Camille Petit', 'camille', 'dpo', 'RH / DPO'),
   demo('marc', 'Marc Lefèvre', 'marc.lefevre', 'tech', 'Tech'),
-].map((profile) => [profile.id, profile]));
+];
+
+const loadedProfiles: UserProfile[] = (demoPersonas() ?? []).map((p) => ({
+  id: p.id,
+  name: p.name,
+  email: p.email.toLowerCase(),
+  domain: p.email.includes('@') ? p.email.split('@')[1]!.toLowerCase() : DEMO_DOMAIN,
+  role: p.role.toLowerCase(),
+  team: p.service,
+}));
+
+export const DEMO_PROFILES: Record<string, UserProfile> = Object.fromEntries(
+  (loadedProfiles.length > 0 ? loadedProfiles : FALLBACK_PROFILES).map((profile) => [profile.id, profile]),
+);
 
 const TEAM_BY_ROLE: Record<string, string> = {
   direction: 'Direction',

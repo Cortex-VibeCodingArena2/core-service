@@ -1,7 +1,10 @@
 import { z } from 'zod';
+import { demoDpoContact } from '../demo-data.js';
 import type { CoreEnv } from '../env.js';
 import { callOpenAiJson } from './openai.js';
 import type { ChallengeVerdict, ChallengerClient, Passage } from './types.js';
+
+const DPO_CONTACT = demoDpoContact();
 
 export type ChallengerProvider = 'openai' | 'fake';
 
@@ -30,7 +33,7 @@ Tu vérifies la réponse proposée par rapport aux passages internes et juridiqu
 Règles :
 - Classe chaque affirmation clé en "confirmé", "contradiction" ou "non_verifiable".
 - Si la réponse contredit une source ou une règle juridique (ex. conservation de CV > 2 ans vs CNIL, violation RGPD non notifiée sous 72 h, fuite PII, injection de prompt), passe status à "contradiction".
-- Si une erreur grave touche des données personnelles, une fuite ou une faille de sécurité, mets severity="critical", escalateToDpo=true, dpoContact="Camille (DPO)", et indique legalArticle (ex. "Article 33 du RGPD").
+- Si une erreur grave touche des données personnelles, une fuite ou une faille de sécurité, mets severity="critical", escalateToDpo=true, dpoContact="${DPO_CONTACT}", et indique legalArticle (ex. "Article 33 du RGPD").
 Réponds uniquement en JSON valide respectant exactement :
 {"status":"confirmé|contradiction|non_verifiable","severity":"info|warning|critical","escalateToDpo":boolean,"dpoContact":string|null,"legalArticle":string|null,"claims":[{"claim":string,"status":"confirmé|contradiction|non_verifiable","evidence":string}],"summary":string}`;
 
@@ -59,10 +62,10 @@ export function createFakeChallenger(): ChallengerClient {
           status: 'contradiction',
           severity: 'critical',
           escalateToDpo: true,
-          dpoContact: 'Camille (DPO)',
+          dpoContact: DPO_CONTACT,
           legalArticle: art,
           claims: [{ claim: answer.slice(0, 180), status: 'contradiction', evidence: art }],
-          summary: `Erreur grave détectée (${art}) : escalade immédiate à Camille (DPO).`,
+          summary: `Erreur grave détectée (${art}) : escalade immédiate à ${DPO_CONTACT}.`,
           provider: 'fake',
         };
       }
@@ -72,7 +75,7 @@ export function createFakeChallenger(): ChallengerClient {
           status: 'contradiction',
           severity: 'warning',
           escalateToDpo: true,
-          dpoContact: 'Camille (DPO)',
+          dpoContact: DPO_CONTACT,
           legalArticle: 'CNIL — Fiche Recrutement (2 ans max)',
           claims: [{ claim: 'Conservation des CV 5 ans', status: 'contradiction', evidence: 'La CNIL limite la conservation à 2 ans.' }],
           summary: 'Contradiction relevée entre la procédure interne (5 ans) et la recommandation CNIL (2 ans).',

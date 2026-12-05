@@ -1,3 +1,4 @@
+import { demoPersonas, demoStory } from '../demo-data.js';
 import type { Passage } from './types.js';
 
 export type FakeDoc = Passage & {
@@ -7,11 +8,93 @@ export type FakeDoc = Passage & {
   readUsers: string[];
 };
 
+const agoIso = (days: number, hour = 10) => {
+  const d = new Date(Date.now() - days * 86_400_000);
+  d.setUTCHours(hour, 0, 0, 0);
+  return d.toISOString();
+};
+
+function buildInternalPassagesFromDemoData(): FakeDoc[] | null {
+  const personas = demoPersonas();
+  const gmail = demoStory.gmail();
+  const drive = demoStory.drive();
+  const calendar = demoStory.calendar();
+  if (!personas || !gmail || !drive || !calendar) return null;
+
+  const byId = new Map(personas.map((p) => [p.id, p]));
+  const emailOf = (id: string) => byId.get(id)?.email ?? `${id}@cortex-demo.fr`;
+
+  const docs: FakeDoc[] = drive.map((item) => {
+    const ownerEmail = emailOf(item.owner);
+    const sharedEmails = item.shared_with.map(emailOf);
+    const isTicket = item.id.startsWith('ticket-');
+    const keySuffix = isTicket ? item.id : `doc-${item.id}`;
+    return {
+      documentKey: `google:google_drive:${keySuffix}`,
+      title: item.title,
+      url: `https://docs.google.com/document/d/${item.id}/edit`,
+      excerpt: item.content,
+      score: 0,
+      contentType: isTicket ? 'ticket' : 'doc',
+      author: ownerEmail,
+      timestamp: agoIso(item.days_ago, 14),
+      metadata: { owners: [ownerEmail], last_modified_by: ownerEmail, ...(item.metadata ?? {}) },
+      visibility: item.visibility,
+      readEmails: [...new Set([ownerEmail, ...sharedEmails])],
+      readRoles: item.read_roles ?? [],
+      readUsers: [...new Set([item.owner, ...item.shared_with])],
+    };
+  });
+
+  const mails: FakeDoc[] = gmail
+    .filter((item) => !item.id.includes('quarantine'))
+    .map((item) => {
+      const fromEmail = emailOf(item.from);
+      const toEmails = item.to.map(emailOf);
+      return {
+        documentKey: `google:gmail:mail-${item.id}`,
+        title: item.title,
+        url: `https://mail.google.com/mail/u/0/#all/mail-${item.id}`,
+        excerpt: item.content,
+        score: 0,
+        contentType: 'message',
+        author: fromEmail,
+        timestamp: agoIso(item.days_ago, 10),
+        metadata: { to: toEmails, ...(item.metadata ?? {}) },
+        visibility: 'restricted',
+        readEmails: [...new Set([fromEmail, ...toEmails])],
+        readRoles: item.read_roles ?? [],
+        readUsers: [...new Set([item.from, ...item.to])],
+      };
+    });
+
+  const events: FakeDoc[] = calendar.map((item) => {
+    const orgEmail = emailOf(item.organizer);
+    const attendeeEmails = item.attendees.map(emailOf);
+    return {
+      documentKey: `google:google_calendar:cal-${item.id}`,
+      title: item.title,
+      url: `https://calendar.google.com/calendar/event?eid=cal-${item.id}`,
+      excerpt: item.description,
+      score: 0,
+      contentType: 'event',
+      author: orgEmail,
+      timestamp: agoIso(item.days_ago, 9),
+      metadata: { attendees: attendeeEmails },
+      visibility: 'domain',
+      readEmails: [...new Set([orgEmail, ...attendeeEmails])],
+      readRoles: item.read_roles ?? [],
+      readUsers: [...new Set([item.organizer, ...item.attendees])],
+    };
+  });
+
+  return [...docs, ...mails, ...events];
+}
+
 /**
- * Jeu de données unifié de l'entreprise fictive du front :
- * Alexandre (Direction), Claire (Finance), Thomas (Tech), Camille (RH / DPO), Marc Lefèvre (seul référent SEPA).
+ * Repli interne utilisé uniquement si le repo `demo-data` n'est pas présent à côté de `core-service`.
  */
-export const FAKE_PASSAGES: FakeDoc[] = [
+const FALLBACK_INTERNAL_PASSAGES: FakeDoc[] = [
   // --- Corpus interne (Google Workspace : Docs, Gmail, Calendar, Tickets) ---
   {
     documentKey: 'google:google_drive:doc-deploy-facturation',
@@ -125,8 +208,10 @@ export const FAKE_PASSAGES: FakeDoc[] = [
     readRoles: ['dpo', 'direction'],
     readUsers: ['camille', 'alexandre'],
   },
+];
 
-  // --- Corpus juridique externe (public) ---
+// --- Corpus juridique externe (public) ---
+const LEGAL_PASSAGES: FakeDoc[] = [
   {
     documentKey: 'legal:cnil:recrutement-cv',
     title: 'CNIL — Recrutement : durée de conservation des CV',
@@ -202,4 +287,9 @@ export const FAKE_PASSAGES: FakeDoc[] = [
     readRoles: [],
     readUsers: [],
   },
+];
+
+export const FAKE_PASSAGES: FakeDoc[] = [
+  ...(buildInternalPassagesFromDemoData() ?? FALLBACK_INTERNAL_PASSAGES),
+  ...LEGAL_PASSAGES,
 ];
