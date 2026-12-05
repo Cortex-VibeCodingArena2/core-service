@@ -1,18 +1,30 @@
 import { z } from 'zod';
 
 const bool = z.enum(['true', 'false']).default('false').transform((v) => v === 'true');
+const optionalSecret = z.string().trim().min(1).optional().catch(undefined);
 
 export const coreEnv = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3003),
   STORE: z.enum(['postgres', 'memory']).default('postgres'),
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }).optional(),
   INTERNAL_TOKEN: z.string().min(32, 'INTERNAL_TOKEN must be at least 32 characters'),
+  // RAG
   EMBEDDING_MODEL: z.string().min(1).default('Xenova/multilingual-e5-small'),
   EMBEDDING_DIM: z.coerce.number().int().positive().default(384),
   MODELS_DIR: z.string().min(1).default('.cache/models'),
   EMBEDDING_OFFLINE: bool,
-  LLM_API_KEY: z.string().optional(),
-  LLM_MODEL: z.string().optional(),
+  // `fake` tant que src/rag/search.ts n'exporte pas searchKnowledge().
+  RAG_MODE: z.enum(['fake', 'real']).default('fake'),
+  // Agent
+  LLM_PROVIDER: z.enum(['mistral', 'fake']).optional(), // défaut : mistral si LLM_API_KEY est présent, sinon fake
+  LLM_API_KEY: optionalSecret,
+  LLM_MODEL: z.string().min(1).default('mistral-medium-latest'),
+  LLM_BASE_URL: z.url({ protocol: /^https?$/ }).default('https://api.mistral.ai/v1'),
+  // Prix en euros par million de tokens, pour le skill `tresorier` (cache facturé à 10 % chez Mistral).
+  LLM_PRICE_INPUT_PER_MTOK: z.coerce.number().nonnegative().default(0.4),
+  LLM_PRICE_OUTPUT_PER_MTOK: z.coerce.number().nonnegative().default(2),
+  LLM_PRICE_CACHED_RATIO: z.coerce.number().min(0).max(1).default(0.1),
+  ANSWER_CACHE_TTL_SECONDS: z.coerce.number().int().positive().default(3600),
 }).superRefine((env, ctx) => {
   if (env.STORE === 'postgres' && !env.DATABASE_URL) {
     ctx.addIssue({ code: 'custom', path: ['DATABASE_URL'], message: 'DATABASE_URL is required when STORE=postgres' });

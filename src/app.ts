@@ -1,10 +1,13 @@
 import { timingSafeEqual } from 'node:crypto';
 import { Hono } from 'hono';
 import { secureHeaders } from 'hono/secure-headers';
+import { agentRoutes, type AgentDeps } from './agent/routes.js';
 
 interface Deps {
   internalToken: string;
   isDraining?: () => boolean;
+  /** Partie agent (POST /chat, GET /insights/costs). Absente dans les tests du squelette. */
+  agent?: AgentDeps;
 }
 
 function sameSecret(a: string | undefined, b: string) {
@@ -14,7 +17,7 @@ function sameSecret(a: string | undefined, b: string) {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
-export function createApp({ internalToken, isDraining = () => false }: Deps) {
+export function createApp({ internalToken, isDraining = () => false, agent }: Deps) {
   const app = new Hono();
 
   app.use(secureHeaders({
@@ -23,6 +26,7 @@ export function createApp({ internalToken, isDraining = () => false }: Deps) {
   }));
 
   app.get('/healthz', (c) => c.json({ status: 'ok' }));
+  // TODO (RAG) : tester PostgreSQL ici quand src/db/ existera.
   app.get('/readyz', (c) => (isDraining() ? c.json({ status: 'not ready' }, 503) : c.json({ status: 'ready' })));
 
   // Routes internes (integration-service) : jamais exposées par la gateway.
@@ -30,9 +34,13 @@ export function createApp({ internalToken, isDraining = () => false }: Deps) {
     if (!sameSecret(c.req.header('x-internal-token'), internalToken)) return c.json({ error: 'unauthorized' }, 401);
     await next();
   });
+  // Partie RAG : monter ici POST /internal/ingest.
 
-  app.onError((error, c) => {
-    console.error(error);
+  // Partie agent : POST /chat, GET /insights/costs.
+  if (agent) app.route('/', agentRoutes(agent));
+
+  app.onError((_error, c) => {
+    console.error('Core request failed');
     return c.json({ error: 'internal_error' }, 500);
   });
 

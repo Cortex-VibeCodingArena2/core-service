@@ -278,4 +278,17 @@ npm run db:migrate
 npm run dev
 ```
 
+### Essayer l'agent sans base ni clé
+
+Sans `LLM_API_KEY`, l'agent tourne avec un modèle factice ; `RAG_MODE=fake` (défaut) sert des passages Helios en dur (`src/agent/fake-rag-data.ts`). Avec une clé Mistral dans `.env`, c'est `mistral-medium-latest` qui répond.
+
+```bash
+npm run dev
+curl -N -X POST localhost:3003/chat -H 'content-type: application/json' -H 'x-user-id: alex' \
+  -d '{"message":"Combien de temps on garde les CV ?"}'
+curl localhost:3003/insights/costs
+```
+
+`POST /chat` accepte `{ messages: [{role, content}], skills?: string[] }` (ou `{ message }` pour un essai). Réponse SSE : des événements `delta` (`{ text }`), `tool` (`{ name, summary }`), puis `done` (`{ sources, skills, cached, usage }`). Le front renvoie `skills` au tour suivant. L'en-tête optionnel `x-user-email` passe avant les profils de démo (`src/agent/profiles.ts` : `camille`, `thomas`, `hugo`, `lea`, `sarah`, `julien`, `ines`, `alex`).
+
 Pour avoir des données sans Google : lancer l'integration-service en mode mock (`GOOGLE_MODE=mock`, `STORE=memory`), se connecter, lancer une synchro, puis `npm run ingest:legal:snapshot` côté integration-service.
