@@ -87,6 +87,28 @@ describe('load_skill', () => {
   });
 });
 
+describe('search_processes', () => {
+  const ctx = () => ({ user, search: fakeSearchKnowledge, sources: new SourceRegistry(), loadedSkills: new Set<string>() });
+
+  it('transmet la requête normalisée et renvoie la fiche du processus', async () => {
+    const queries: string[] = [];
+    const result = await runTool('search_processes', '{"query":"  Comment préparer un devis ?  "}', {
+      ...ctx(),
+      processes: async (query) => {
+        queries.push(query);
+        return '## Préparation des devis\n1. Chiffrer la prestation.';
+      },
+    });
+    assert.deepEqual(queries, ['Comment préparer un devis ?']);
+    assert.equal(result.content, '## Préparation des devis\n1. Chiffrer la prestation.');
+  });
+
+  it('signale une requête vide ou un catalogue indisponible', async () => {
+    assert.match((await runTool('search_processes', '{"query":" "}', ctx())).content, /paramètre query manquant/);
+    assert.match((await runTool('search_processes', '{"query":"devis"}', ctx())).content, /Aucun processus enregistré/);
+  });
+});
+
 describe('faux RAG à 2 corpus et droits par rôle', () => {
   it('applique le filtre de droits sur la trésorerie : Claire voit, Thomas bloqué', async () => {
     const asThomas = await fakeSearchKnowledge({ query: 'trésorerie projection seuil 184 250', user, k: 20, filters: { corpus: 'internal' } });

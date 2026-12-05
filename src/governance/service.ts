@@ -1,17 +1,16 @@
-import { randomUUID } from 'node:crypto';
-import type { LlmClient, SearchKnowledge, UserIdentity } from '../agent/types.js';
+import type { LlmClient } from '../agent/types.js';
 import type { CanonicalEvent } from '../ingest/contract.js';
 import type { KnowledgeStore } from '../rag/types.js';
-import { processAncestors } from './hierarchy.js';
+import { effectiveRules, processAncestors } from './hierarchy.js';
+import { referenceProcesses } from './processes.js';
 import { findMemberByNameOrEmail, type OrgMember } from './org.js';
 import { withRecipients } from './routing.js';
+import { collectLlmText, tokenizeKeywords, tryParseJson } from './text.js';
 import type {
   AlertAiSummary,
   AlertRecord,
   GovernanceStore,
   ProcessRecord,
-  ProcessRule,
-  ProcessSourceKind,
 } from './types.js';
 
 const MANAGER_ROLES = new Set(['direction', 'dpo', 'hr_dpo', 'manager']);
@@ -162,185 +161,6 @@ export function canViewProcess(role: string, process: ProcessRecord): boolean {
   return process.targetRoles.map(normalizeAppRole).includes(normalized);
 }
 
-function tryParseJson(raw: string): Record<string, unknown> | null {
-  const start = raw.indexOf('{');
-  const end = raw.lastIndexOf('}');
-  if (start === -1 || end <= start) return null;
-  try {
-    const parsed = JSON.parse(raw.slice(start, end + 1));
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
-  } catch {
-    return null;
-  }
-}
-
-async function collectLlmText(llm: LlmClient, system: string, userPrompt: string, signal?: AbortSignal): Promise<string> {
-  let out = '';
-  for await (const chunk of llm.stream({
-    messages: [
-      { role: 'system', content: system },
-      { role: 'user', content: userPrompt },
-    ],
-    tools: [],
-    signal,
-  })) {
-    if (chunk.type === 'text') out += chunk.text;
-  }
-  return out;
-}
-
-export async function draftProcessFromContext({
-  topic,
-  sourceKind,
-  reportText,
-  reportName,
-  owner,
-  llm,
-  search,
-  user,
-  signal,
-  parentId,
-  parentTitle,
-  parentRules,
-  forcedDepartment,
-}: {
-  topic: string;
-  sourceKind: ProcessSourceKind;
-  reportText?: string;
-  reportName?: string;
-  owner: string;
-  llm?: LlmClient;
-  search?: SearchKnowledge;
-  user: UserIdentity;
-  signal?: AbortSignal;
-  parentId?: string;
-  parentTitle?: string;
-  parentRules?: readonly ProcessRule[];
-  forcedDepartment?: string;
-}): Promise<ProcessRecord> {
-  const cleanTopic = topic.trim();
-  const passages = !reportText?.trim() && search
-    ? await search({ query: cleanTopic, user, k: 5, filters: { corpus: 'internal' } }).catch(() => [])
-    : [];
-
-  const lower = `${cleanTopic} ${reportText ?? ''}`.toLowerCase();
-  let defaultDept = 'Opérations';
-  if (/factur|achat|budget|paiement|fournisseur|finance/.test(lower)) defaultDept = 'Finance';
-  else if (/rgpd|cnil|donn[ée]e|juridique|contrat/.test(lower)) defaultDept = 'Conformité & RGPD';
-  else if (/d[ée]ploiement|code|sepa|infra|incident|tech/.test(lower)) defaultDept = 'Ingénierie';
-
-  const resolvedDept = forcedDepartment?.trim() || defaultDept;
-
-  const sourceLabel = sourceKind === 'report'
-    ? `Rapport existant · ${reportName?.trim() || 'Document fourni'}`
-    : sourceKind === 'microsoft'
-    ? 'Microsoft 365 · Synthèse Outlook & SharePoint'
-    : passages.length > 0
-    ? `Google Workspace · ${passages.slice(0, 2).map((p) => p.title ?? p.documentKey).join(' + ')}`
-    : 'Google Workspace · Synthèse Gmail & Google Drive';
-
-  const nowTs = Date.now();
-  const suffix = randomUUID().slice(0, 8);
-  const fallback: ProcessRecord = {
-    id: `proc-${nowTs}-${suffix}`,
-    ...(parentId ? { parentId } : {}),
-    title: cleanTopic,
-    department: resolvedDept,
-    summary: `Proposition structurée à partir des éléments disponibles sur « ${cleanTopic} ». Relisez les règles avant validation comme référence d'alerte.`,
-    owner,
-    status: 'draft',
-    sourceKind,
-    sourceLabel,
-    steps: [
-      `Collecter les éléments liés à « ${cleanTopic} » dans l'espace documentaire partagé.`,
-      'Vérifier la conformité et le responsable opérationnel du dossier.',
-      'Obtenir une validation écrite du manager habilité avant diffusion ou exécution.',
-      'Archiver la version finale datée dans le dossier partagé.',
-    ],
-    rules: [
-      {
-        id: `rule-${nowTs}-${suffix}-1`,
-        text: `Toute exécution liée à « ${cleanTopic} » nécessite une validation écrite préalable.`,
-        severity: 'critical',
-      },
-      {
-        id: `rule-${nowTs}-${suffix}-2`,
-        text: 'Aucune donnée personnelle ou confidentielle ne doit être diffusée hors périmètre.',
-        severity: 'critical',
-      },
-    ],
-    targetRoles: targetRolesForDepartment(resolvedDept),
-    updatedAt: new Date().toISOString(),
-  };
-
-  if (!llm) return fallback;
-
-  try {
-    const contextBlock = reportText?.trim()
-      ? `Rapport existant:\n${reportText.trim().slice(0, 4000)}`
-      : passages.length > 0
-      ? `Extraits internes trouvés:\n${passages.map((p) => `- ${p.title ?? p.documentKey}: ${p.excerpt}`).join('\n')}`
-      : `Environnement: ${sourceKind}`;
-
-    const hasParentRules = Boolean(parentRules && parentRules.length > 0);
-    const parentRulesBlock = hasParentRules
-      ? [
-          `Contraintes du processus parent${parentTitle ? ` (« ${parentTitle} »)` : ''} à respecter et décliner sans jamais les contredire :`,
-          ...parentRules!.map((r) => `- (${r.severity}) ${r.text}`),
-        ].join('\n')
-      : '';
-
-    const systemPrompt = hasParentRules
-      ? 'Tu aides un dirigeant ou manager à formaliser un processus enfant déclinant un processus parent d\'entreprise. Le brouillon doit respecter et décliner toutes les règles effectives du parent sans jamais les contredire. Propose aussi un champ "trigger" court (300 caractères max) décrivant la situation qui déclenche ce processus (ex. "Quand un client demande un devis"). Réponds uniquement en JSON valide : {"title":"...","department":"...","summary":"...","trigger":"...","steps":["..."],"rules":[{"text":"...","severity":"critical|warning"}]}.'
-      : 'Tu aides un dirigeant ou manager à formaliser un processus d\'entreprise servant de référence aux alertes. Propose aussi un champ "trigger" court (300 caractères max) décrivant la situation qui déclenche ce processus (ex. "Quand un client demande un devis"). Réponds uniquement en JSON valide : {"title":"...","department":"...","summary":"...","trigger":"...","steps":["..."],"rules":[{"text":"...","severity":"critical|warning"}]}.';
-
-    const userPrompt = [`Sujet: ${cleanTopic}`, parentRulesBlock, contextBlock]
-      .filter(Boolean)
-      .join('\n\n');
-
-    const raw = await collectLlmText(
-      llm,
-      systemPrompt,
-      userPrompt,
-      signal,
-    );
-    const parsed = tryParseJson(raw);
-    if (!parsed) return fallback;
-
-    const department = forcedDepartment?.trim()
-      || (typeof parsed['department'] === 'string' && parsed['department'].trim()
-        ? parsed['department'].trim()
-        : fallback.department);
-    const rawTrigger = typeof parsed['trigger'] === 'string' ? parsed['trigger'].trim() : '';
-    const trigger = rawTrigger.length > 0 && rawTrigger.length <= 300 ? rawTrigger : undefined;
-    const steps = Array.isArray(parsed['steps'])
-      ? parsed['steps'].filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
-      : fallback.steps;
-    const rules = Array.isArray(parsed['rules'])
-      ? parsed['rules']
-          .filter((r): r is { text: string; severity?: string } => Boolean(r && typeof r === 'object' && typeof (r as { text?: unknown }).text === 'string'))
-          .map((r, i) => ({
-            id: `rule-${nowTs}-${suffix}-${i}`,
-            text: r.text.trim(),
-            severity: r.severity === 'warning' ? ('warning' as const) : ('critical' as const),
-          }))
-      : fallback.rules;
-
-    return {
-      ...fallback,
-      title: typeof parsed['title'] === 'string' && parsed['title'].trim() ? parsed['title'].trim() : fallback.title,
-      department,
-      summary: typeof parsed['summary'] === 'string' && parsed['summary'].trim() ? parsed['summary'].trim() : fallback.summary,
-      ...(trigger ? { trigger } : {}),
-      steps: steps.length > 0 ? steps : fallback.steps,
-      rules: rules.length > 0 ? rules : fallback.rules,
-      targetRoles: targetRolesForDepartment(department),
-    };
-  } catch {
-    return fallback;
-  }
-}
-
 export async function summarizeAlertWithAi({
   alert,
   llm,
@@ -406,30 +226,6 @@ export async function summarizeAlertWithAi({
   }
 }
 
-const KEYWORD_STOPWORDS = new Set([
-  'les', 'des', 'une', 'par', 'sur', 'est', 'pas', 'que', 'qui', 'aux', 'ces', 'ses',
-  'nos', 'vos', 'mon', 'ton', 'son', 'ete', 'ont', 'non', 'oui', 'car', 'ici', 'lui',
-  'moi', 'toi', 'eux', 'dans', 'pour', 'avec', 'sans', 'tout', 'tous', 'toute', 'toutes',
-  'cette', 'elle', 'vous', 'nous', 'leur', 'leurs', 'etre', 'avoir', 'fait', 'faire',
-  'plus', 'moins', 'peut', 'doit', 'sont', 'sera', 'ainsi', 'avant', 'apres', 'entre',
-  'sous', 'vers', 'chez', 'donc', 'mais', 'comme', 'aussi', 'bien', 'tres', 'encore',
-  'dont', 'alors', 'depuis', 'hors', 'lors', 'puis', 'quel', 'quelle', 'selon', 'via',
-]);
-
-function tokenizeKeywords(text: string): Set<string> {
-  const folded = text
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
-  const out = new Set<string>();
-  for (const rawTok of folded.split(/[^a-z0-9]+/)) {
-    if (rawTok.length < 3 || KEYWORD_STOPWORDS.has(rawTok)) continue;
-    const tok = rawTok.length >= 4 && rawTok.endsWith('s') ? rawTok.slice(0, -1) : rawTok;
-    if (!KEYWORD_STOPWORDS.has(tok)) out.add(tok);
-  }
-  return out;
-}
-
 /** Présélectionne les processus validés les plus pertinents pour un événement (max 3 par défaut). */
 export function selectCandidateProcesses(
   event: CanonicalEvent,
@@ -442,6 +238,7 @@ export function selectCandidateProcesses(
 
   const scored: Array<{ proc: ProcessRecord; score: number }> = [];
   for (const proc of validated) {
+    if (proc.appliesTo.sources.length > 0 && !proc.appliesTo.sources.includes(event.source_tool)) continue;
     let score = 0;
     const deptLower = proc.department.toLowerCase();
 
@@ -464,6 +261,9 @@ export function selectCandidateProcesses(
       score += 3;
     }
 
+    for (const tok of tokenizeKeywords(proc.appliesTo.keywords.join(' '))) {
+      if (eventTokens.has(tok)) score += 3;
+    }
     for (const tok of tokenizeKeywords(proc.department)) {
       if (eventTokens.has(tok)) score += 3;
     }
@@ -509,17 +309,21 @@ async function evaluateDriftWithLlm(
   llm: LlmClient,
   event: CanonicalEvent,
   proc: ProcessRecord,
+  references: readonly ProcessRecord[],
   signal?: AbortSignal,
 ): Promise<LlmDriftVerdict> {
   try {
     const stepsBlock = proc.steps.map((s, i) => `${i + 1}. ${s}`).join('\n');
-    const rulesBlock = proc.rules.map((r) => `- [${r.id}] (${r.severity}) ${r.text}`).join('\n');
+    const rulesBlock = effectiveRules(proc, references)
+      .map((r) => `- [${r.id}] (${r.severity}) ${r.text}${r.signal ? ` — se voit dans : ${r.signal}` : ''}`)
+      .join('\n');
     const raw = await collectLlmText(
       llm,
-      'Tu vérifies si un événement interne constitue un écart par rapport à un processus validé. Réponds uniquement en JSON valide : {"drift":true|false,"ruleId":"<id de la règle violée ou null>","explanation":"<courte explication en français>"}.',
+      'Tu vérifies si un événement interne constitue un écart par rapport à un processus validé. Sois raisonnable : signale un écart seulement si le contenu montre clairement qu\'une étape ou une règle n\'est pas respectée, pas sur une simple absence de preuve. Réponds uniquement en JSON valide : {"drift":true|false,"ruleId":"<id de la règle violée ou null>","explanation":"<courte explication en français>"}.',
       [
         `Processus validé : ${proc.title} (département : ${proc.department})`,
         ...(proc.trigger ? [`Déclencheur : ${proc.trigger}`] : []),
+        ...(proc.appliesTo.description ? [`S'applique à : ${proc.appliesTo.description}`] : []),
         `Étapes :\n${stepsBlock}`,
         `Règles :\n${rulesBlock}`,
         '---',
@@ -560,7 +364,8 @@ export async function evaluateIngestedEvents({
   signal?: AbortSignal;
 }): Promise<void> {
   const allProcesses = await governance.listProcesses();
-  const validated = allProcesses.filter((p) => p.status === 'validated');
+  // Référence = dernière version validée : une révision en cours ne change pas les alertes.
+  const validated = referenceProcesses(allProcesses, await governance.latestProcessVersions());
   const org = await governance.listOrgMembers();
 
   // 1. Détection d'écarts aux processus validés (LLM optionnel avec fallback regex)
@@ -582,11 +387,11 @@ export async function evaluateIngestedEvents({
       let shortContext = `Écart vis-à-vis de « ${proc.title} »`;
 
       if (llm) {
-        const verdict = await evaluateDriftWithLlm(llm, event, proc, signal);
+        const verdict = await evaluateDriftWithLlm(llm, event, proc, validated, signal);
         if (verdict.ok) {
           if (verdict.drift) {
             detected = true;
-            const matchedRule = verdict.ruleId ? proc.rules.find((r) => r.id === verdict.ruleId) : undefined;
+            const matchedRule = verdict.ruleId ? effectiveRules(proc, validated).find((r) => r.id === verdict.ruleId) : undefined;
             severity = matchedRule?.severity ?? 'warning';
             shortContext = verdict.explanation;
           }

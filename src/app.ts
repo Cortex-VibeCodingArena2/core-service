@@ -8,6 +8,7 @@ import { onDocumentsChanged as defaultOnChanged } from './cache/answers.js';
 import { orgImportSchema, validateOrgImport } from './governance/org.js';
 import { governanceRoutes } from './governance/routes.js';
 import { withRecipients } from './governance/routing.js';
+import { lookupProcesses } from './governance/processes.js';
 import { evaluateIngestedEvents } from './governance/service.js';
 import type { GovernanceStore } from './governance/types.js';
 import { ingestBatch } from './ingest/contract.js';
@@ -193,11 +194,14 @@ export function createApp({
   }
 
   // Partie agent : POST /chat, GET /insights/costs, GET /demo (hors prod).
-  if (agent) app.route('/', agentRoutes(agent));
+  if (agent) {
+    const processes = agent.processes ?? (governance ? (query: string) => lookupProcesses(governance, query) : undefined);
+    app.route('/', agentRoutes({ ...agent, ...(processes ? { processes } : {}) }));
+  }
 
   // Gouvernance : /processes* et /alerts* filtrés par rôle.
   if (governance) {
-    app.route('/', governanceRoutes({ governance, llm: agent?.llm, search: agent?.search }));
+    app.route('/', governanceRoutes({ governance, llm: agent?.llm }));
   }
 
   app.onError((error, c) => {

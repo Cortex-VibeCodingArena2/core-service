@@ -27,6 +27,9 @@ export type SearchInput = {
 
 export type SearchKnowledge = (input: SearchInput) => Promise<Passage[]>;
 
+/** Cherche les processus validés qui répondent à une demande (« comment faire X ? ») ; renvoie des fiches texte. */
+export type LookupProcesses = (query: string) => Promise<string>;
+
 // --- Fournisseur LLM (format « chat completions » de Mistral) ---
 
 export type ToolCall = {

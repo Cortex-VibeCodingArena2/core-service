@@ -11,7 +11,7 @@ import {
 } from '../src/governance/hierarchy.js';
 import { SEED_ORG_MEMBERS } from '../src/governance/org.js';
 import { MemoryGovernanceStore, SEED_ROOT_PROCESS_ID } from '../src/governance/store.js';
-import type { ProcessRecord } from '../src/governance/types.js';
+import { EMPTY_SCOPE, type ProcessRecord } from '../src/governance/types.js';
 
 const TOKEN = 'x'.repeat(32);
 
@@ -30,6 +30,9 @@ function makeProcess(overrides: Partial<ProcessRecord> & Pick<ProcessRecord, 'id
     summary: 'Résumé',
     owner: 'Alexandre Moreau',
     status: 'validated',
+    version: 1,
+    appliesTo: EMPTY_SCOPE,
+    calls: [],
     sourceKind: 'google',
     sourceLabel: 'Drive',
     steps: ['Étape 1'],
@@ -132,7 +135,6 @@ test('pyramidal permissions: direction root, thomas Tech child, thomas without p
       summary: 'Exigences de sécurité de l’entreprise',
       steps: ['Revue sécurité annuelle'],
       rules: [{ id: 'r-sec-root', text: 'Authentification MFA obligatoire sur tous les accès.', severity: 'critical' }],
-      status: 'validated',
     }),
   });
   assert.equal(rootRes.status, 201);
@@ -142,6 +144,11 @@ test('pyramidal permissions: direction root, thomas Tech child, thomas without p
   assert.equal(createdRoot.parentId, null);
   assert.equal(createdRoot.level, 0);
   assert.deepEqual(createdRoot.inheritedRules, []);
+  const validateRoot = await app.request(`/processes/${createdRoot.id}/validate`, {
+    method: 'POST',
+    headers: authHeaders('alexandre', 'direction'),
+  });
+  assert.equal(validateRoot.status, 200);
 
   // Thomas (tech, a des subordonnés) crée un enfant sous cette racine : department forcé à Tech
   const childRes = await app.request('/processes', {
@@ -312,16 +319,16 @@ test('GET /processes exposes inheritedRules and enforces validation/deletion/cyc
   assert.equal(((await unknownParentRes.json()) as { error: string }).error, 'unknown_parent');
 
   // Parent draft + enfant draft : valider l'enfant → 409 parent_not_validated
+  const rootInput = {
+    title: 'Politique IA (brouillon)',
+    department: 'Direction',
+    steps: ['Revue direction'],
+    rules: [{ id: 'r-ai-1', text: 'Ne pas saisir de données confidentielles dans un outil non validé.', severity: 'critical' }],
+  };
   const draftRootRes = await app.request('/processes', {
     method: 'POST',
     headers: authHeaders('alexandre', 'direction'),
-    body: JSON.stringify({
-      title: 'Politique IA (brouillon)',
-      department: 'Direction',
-      steps: ['Revue direction'],
-      rules: [{ id: 'r-ai-1', text: 'Ne pas saisir de données confidentielles dans un outil non validé.', severity: 'critical' }],
-      status: 'draft',
-    }),
+    body: JSON.stringify(rootInput),
   });
   assert.equal(draftRootRes.status, 201);
   const { process: draftRoot } = await draftRootRes.json() as { process: { id: string } };
@@ -370,12 +377,22 @@ test('GET /processes exposes inheritedRules and enforces validation/deletion/cyc
   assert.equal(deleteParentRes.status, 409);
   assert.equal(((await deleteParentRes.json()) as { error: string }).error, 'has_children');
 
-  // Après validation du parent, la validation de l'enfant réussit
+  // Après validation du parent, sa révision en cours ne bloque pas la validation de l'enfant.
   const valParentRes = await app.request(`/processes/${draftRoot.id}/validate`, {
     method: 'POST',
     headers: authHeaders('alexandre', 'direction'),
   });
   assert.equal(valParentRes.status, 200);
+
+  const editParentRes = await app.request(`/processes/${draftRoot.id}`, {
+    method: 'PUT',
+    headers: authHeaders('alexandre', 'direction'),
+    body: JSON.stringify({ ...rootInput, title: 'Politique IA (révision)' }),
+  });
+  assert.equal(editParentRes.status, 200);
+  const { process: revisedParent } = await editParentRes.json() as { process: ProcessRecord };
+  assert.equal(revisedParent.status, 'draft');
+  assert.equal(revisedParent.version, 1);
 
   const valChildRes = await app.request(`/processes/${draftChild.id}/validate`, {
     method: 'POST',
@@ -423,12 +440,13 @@ test('POST /processes/draft with parentId injects parent effective rules into LL
   };
 
   const { app } = makeApp(fakeLlm);
+  const reportText = '1. Faire relire le changement.\n2. Vérifier les tests avant mise en production.';
 
   // Thomas sans parentId sur /processes/draft → 400 parent_required
   const missingParent = await app.request('/processes/draft', {
     method: 'POST',
     headers: authHeaders('thomas', 'tech'),
-    body: JSON.stringify({ topic: 'Déploiement microservices', sourceKind: 'google' }),
+    body: JSON.stringify({ topic: 'Déploiement microservices', reportText, sourceKind: 'google' }),
   });
   assert.equal(missingParent.status, 400);
   assert.equal(((await missingParent.json()) as { error: string }).error, 'parent_required');
@@ -439,6 +457,7 @@ test('POST /processes/draft with parentId injects parent effective rules into LL
     headers: authHeaders('thomas', 'tech'),
     body: JSON.stringify({
       topic: 'Déploiement microservices SEPA',
+      reportText,
       sourceKind: 'google',
       parentId: 'proc-sepa-02',
     }),
@@ -473,6 +492,7 @@ test('POST /processes/draft with parentId injects parent effective rules into LL
     headers: authHeaders('thomas', 'tech'),
     body: JSON.stringify({
       topic: 'Astreinte infrastructure',
+      reportText: '1. Vérifier les alertes.\n2. Consigner les incidents de la garde.',
       sourceKind: 'report',
       parentId: SEED_ROOT_PROCESS_ID,
     }),

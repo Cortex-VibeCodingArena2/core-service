@@ -32,16 +32,19 @@ La liste complète et validée est dans `src/env.ts`. Les secrets viennent de Do
 | `POST /chat` | Réponse en SSE : `delta`, `tool`, `done` (sources `[Sn]`, cache, coût), `error` |
 | `GET /insights/treasury` | Trésorerie ; 403 hors rôles `direction` et `finance` |
 | `GET /insights/bus-factor`, `/costs`, `/compliance` ; `POST /insights/deduplicate` | Données des vues du front |
+| `/processes*` | Processus : brouillon IA depuis un document (texte, PDF, DOCX), affinage par consigne, validation versionnée, rejet, conflits ; réservé aux gestionnaires |
+| `GET /alerts`, `PATCH /alerts/:id`, `GET /org` | Alertes routées par rôle, lu / non lu, organigramme |
 | `POST /internal/ingest` | Lots de `CanonicalEvent` (200 max, idempotent), en-tête `x-internal-token` |
 | `GET /internal/rag/stats`, `/healthz`, `/readyz` | Exploitation |
 
-Contrat d'API détaillé pour le front (Alertes, Processus pyramidaux, déclencheur et Organigramme) : [docs/api-warns-processus.md](docs/api-warns-processus.md).
+Contrat d'API détaillé pour le front (alertes, processus, écrans et boutons attendus, organigramme) : [docs/api-warns-processus.md](docs/api-warns-processus.md).
 
 ## Où est quoi
 
 - `src/ingest/` : contrat `CanonicalEvent` (source de vérité : `contract.ts`) et ingestion.
 - `src/rag/` : découpage par type (un passage par article de loi), embeddings, recherche hybride vecteur + plein texte (RRF), filtre de droits par document et par rôle appliqué avant le classement. Deux corpus : `internal` et `legal` (`content_type: regulation`, public).
-- `src/agent/` : boucle de l'agent, outils `search_internal` / `search_legal` / `load_skill`, profils, routes.
+- `src/agent/` : boucle de l'agent, outils `search_internal` / `search_legal` / `search_processes` / `load_skill`, profils, routes.
+- `src/governance/` : processus (`process-routes.ts`, `processes.ts` pour l'IA, versions de référence et conflits), alertes et détection d'écarts post-ingestion (`service.ts`), organigramme et routage.
 - `src/skills/<nom>/SKILL.md` : skills chargés à la demande (onboarding, doc-drift, bus-factor, conformite, tresorier, planification, verification).
 - `src/cache/` : cache de prompt et cache de réponses (clé = question + droits), compteurs de coût.
 - `fixtures/` : petit jeu hors ligne pour `npm run rag:demo` et les tests du core. La vraie démo ne passe pas par là : l'entreprise fictive vit dans le repo [`demo-data`](https://github.com/Cortex-VibeCodingArena2/demo-data) et arrive dans le core par integration-service (`POST /internal/ingest`), comme des données réelles.

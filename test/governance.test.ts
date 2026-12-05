@@ -6,6 +6,7 @@ import { SEED_ORG_MEMBERS } from '../src/governance/org.js';
 import { withRecipients } from '../src/governance/routing.js';
 import { evaluateIngestedEvents } from '../src/governance/service.js';
 import { MemoryGovernanceStore } from '../src/governance/store.js';
+import { EMPTY_SCOPE, type ProcessRecord } from '../src/governance/types.js';
 import { createIngestor } from '../src/ingest/service.js';
 import { HashEmbedder } from '../src/rag/embed.js';
 import { MemoryKnowledgeStore } from '../src/rag/store/memory.js';
@@ -63,9 +64,11 @@ test('drafts, updates, and validates a process as a manager', async () => {
     headers: authHeaders('alexandre', 'direction'),
   });
   assert.equal(valRes.status, 200);
-  const validated = await valRes.json() as { process: { status: string; validatedBy: string } };
+  const validated = await valRes.json() as { process: ProcessRecord };
   assert.equal(validated.process.status, 'validated');
   assert.equal(validated.process.validatedBy, 'Alexandre');
+  assert.ok(validated.process.validatedAt);
+  assert.equal(new Date(validated.process.validatedAt).toISOString(), validated.process.validatedAt);
 });
 
 test('scopes /alerts strictly by role and supports AI summary + resolve', async () => {
@@ -198,6 +201,9 @@ test('GET /alerts filters by recipients and PATCH supports read/unread + {status
     summary: 'Revue obligatoire',
     owner: 'Thomas Bernard',
     status: 'validated',
+    version: 1,
+    appliesTo: EMPTY_SCOPE,
+    calls: [],
     sourceKind: 'report',
     sourceLabel: 'Audit',
     steps: ['Revue croisée'],
@@ -394,6 +400,9 @@ test('evaluateIngestedEvents uses LLM for drift detection, respects rule severit
       summary: 'Double validation > 2 500 €',
       owner: 'Claire Laurent',
       status: 'validated',
+      version: 1,
+      appliesTo: EMPTY_SCOPE,
+      calls: [],
       sourceKind: 'google',
       sourceLabel: 'Drive Finance',
       steps: ['Vérification budgétaire', 'Double validation écrite'],
@@ -489,6 +498,9 @@ test('POST /internal/ingest wires app LLM and computes recipients for drift and 
     summary: 'Revue croisée SEPA',
     owner: 'Thomas Bernard',
     status: 'validated',
+    version: 1,
+    appliesTo: EMPTY_SCOPE,
+    calls: [],
     sourceKind: 'report',
     sourceLabel: 'Audit Tech',
     steps: ['Revue par un pair', 'Déploiement staging'],
@@ -695,10 +707,11 @@ test('process trigger: seeded values, create/update/clear, validation >300 chars
   assert.equal(((await putTooLong.json()) as { error: string }).error, 'invalid_body');
 
   // 6. Brouillon IA sans LLM → trigger: null
+  const reportText = '1. Chiffrer le besoin du client.\n2. Faire relire le devis avant envoi.';
   const fallbackDraftRes = await app.request('/processes/draft', {
     method: 'POST',
     headers: authHeaders('alexandre', 'direction'),
-    body: JSON.stringify({ topic: 'Demande de devis client', sourceKind: 'google' }),
+    body: JSON.stringify({ topic: 'Demande de devis client', reportText, sourceKind: 'google' }),
   });
   assert.equal(fallbackDraftRes.status, 201);
   assert.equal(
@@ -733,7 +746,7 @@ test('process trigger: seeded values, create/update/clear, validation >300 chars
   const aiDraftRes = await appLlm.request('/processes/draft', {
     method: 'POST',
     headers: authHeaders('alexandre', 'direction'),
-    body: JSON.stringify({ topic: 'Devis client', sourceKind: 'google' }),
+    body: JSON.stringify({ topic: 'Devis client', reportText, sourceKind: 'google' }),
   });
   assert.equal(aiDraftRes.status, 201);
   const aiDraft = (await aiDraftRes.json()) as { process: { id: string; trigger: string | null } };
@@ -749,7 +762,7 @@ test('process trigger: seeded values, create/update/clear, validation >300 chars
     'Quand un client demande un devis commercial',
   );
 
-  // 8. Brouillon IA avec déclencheur LLM invalide (> 300 car.) → ignoré (null)
+  // 8. Un déclencheur proposé par le LLM est tronqué à 300 caractères.
   const llmInvalidTrigger = scriptedLlm(() =>
     JSON.stringify({
       title: 'Processus avec trigger trop long',
@@ -768,11 +781,11 @@ test('process trigger: seeded values, create/update/clear, validation >300 chars
   const invalidTriggerDraftRes = await appInvalidTrigger.request('/processes/draft', {
     method: 'POST',
     headers: authHeaders('alexandre', 'direction'),
-    body: JSON.stringify({ topic: 'Test limite trigger', sourceKind: 'google' }),
+    body: JSON.stringify({ topic: 'Test limite trigger', reportText, sourceKind: 'google' }),
   });
   assert.equal(invalidTriggerDraftRes.status, 201);
   assert.equal(
     ((await invalidTriggerDraftRes.json()) as { process: { trigger: string | null } }).process.trigger,
-    null,
+    'x'.repeat(300),
   );
 });

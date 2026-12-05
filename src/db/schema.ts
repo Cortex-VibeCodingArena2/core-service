@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
-import { customType, index, integer, jsonb, pgTable, text, timestamp, uuid, vector } from 'drizzle-orm/pg-core';
+import { customType, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid, vector } from 'drizzle-orm/pg-core';
+import type { ProcessRecord, ProcessRule, ProcessScope } from '../governance/types.js';
 
 const tsvector = customType<{ data: string }>({ dataType: () => 'tsvector' });
 
@@ -55,16 +56,34 @@ export const processes = pgTable('processes', {
   trigger: text('trigger'),
   owner: text('owner').notNull(),
   status: text('status').notNull(),
+  version: integer('version').notNull().default(0),
   sourceKind: text('source_kind').notNull(),
   sourceLabel: text('source_label').notNull(),
+  sourceDocumentKey: text('source_document_key'),
   steps: jsonb('steps').$type<string[]>().notNull(),
-  rules: jsonb('rules').$type<Array<{ id: string; text: string; severity: 'critical' | 'warning' }>>().notNull(),
+  rules: jsonb('rules').$type<ProcessRule[]>().notNull(),
+  appliesTo: jsonb('applies_to').$type<ProcessScope>().notNull()
+    .default(sql`'{"description":"","keywords":[],"sources":[]}'::jsonb`),
+  calls: text('calls').array().notNull().default(sql`'{}'::text[]`),
   targetRoles: text('target_roles').array().notNull().default(sql`'{}'::text[]`),
   validatedAt: text('validated_at'),
   validatedBy: text('validated_by'),
+  rejectedAt: text('rejected_at'),
+  rejectedBy: text('rejected_by'),
+  rejectionReason: text('rejection_reason'),
   updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
 }, (t) => [
   index('processes_parent_id_idx').on(t.parentId),
+]);
+
+export const processVersions = pgTable('process_versions', {
+  processId: text('process_id').notNull().references(() => processes.id, { onDelete: 'cascade' }),
+  version: integer('version').notNull(),
+  snapshot: jsonb('snapshot').$type<ProcessRecord>().notNull(),
+  validatedAt: timestamp('validated_at', { withTimezone: true, mode: 'string' }).notNull(),
+  validatedBy: text('validated_by').notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.processId, t.version] }),
 ]);
 
 export const alerts = pgTable('alerts', {

@@ -1,7 +1,7 @@
 import { SKILLS, isSkillName, loadSkillContent } from '../skills/index.js';
 import type { NumberedPassage } from './context.js';
 import { formatPassage } from './context.js';
-import type { Corpus, Passage, SearchKnowledge, ToolDef, UserIdentity } from './types.js';
+import type { Corpus, LookupProcesses, Passage, SearchKnowledge, ToolDef, UserIdentity } from './types.js';
 
 /** Numérote les passages vus pendant une réponse (S1, S2…) sans doublon. */
 export class SourceRegistry {
@@ -71,6 +71,18 @@ export const TOOL_DEFS: ToolDef[] = [
   {
     type: 'function',
     function: {
+      name: 'search_processes',
+      description: "Cherche les processus validés de l'entreprise (étapes dans l'ordre, règles à respecter, processus appelés). À utiliser dès que la personne demande comment faire une tâche, dans quel ordre, ou quelle est la procédure.",
+      parameters: {
+        type: 'object',
+        properties: { query: { type: 'string', description: 'La tâche ou la situation, en français (ex. « commander une prestation à un fournisseur »).' } },
+        required: ['query'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'load_skill',
       description: "Charge les instructions complètes d'un skill de l'index (démarche, format de sortie). À appeler avant de traiter une demande qui correspond à ce skill.",
       parameters: {
@@ -85,6 +97,7 @@ export const TOOL_DEFS: ToolDef[] = [
 export type ToolContext = {
   user: UserIdentity;
   search: SearchKnowledge;
+  processes?: LookupProcesses;
   sources: SourceRegistry;
   loadedSkills: Set<string>;
 };
@@ -127,6 +140,13 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
       return runCorpusSearch('internal', args, ctx);
     case 'search_legal':
       return runCorpusSearch('legal', args, ctx);
+    case 'search_processes': {
+      const query = typeof args['query'] === 'string' ? args['query'].trim() : '';
+      if (!query) return { content: 'Erreur : paramètre query manquant.', summary: 'requête vide' };
+      if (!ctx.processes) return { content: 'Aucun processus enregistré.', summary: 'processus indisponibles' };
+      const content = await ctx.processes(query);
+      return { content, summary: `processus pour « ${query} »` };
+    }
     case 'load_skill': {
       const skill = typeof args['name'] === 'string' ? args['name'] : '';
       if (!isSkillName(skill)) {

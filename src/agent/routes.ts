@@ -8,12 +8,13 @@ import { DEMO_PAGE } from './demo-page.js';
 import { FAKE_PASSAGES } from './fake-rag-data.js';
 import { runAgent } from './loop.js';
 import { resolveProfile } from './profiles.js';
-import type { LlmClient, SearchKnowledge } from './types.js';
+import type { LlmClient, LookupProcesses, SearchKnowledge } from './types.js';
 
 export type AgentDeps = {
   llm: LlmClient;
   search: SearchKnowledge;
   store?: KnowledgeStore;
+  processes?: LookupProcesses;
 };
 
 const turn = z.object({ role: z.enum(['user', 'assistant']), content: z.string().max(20_000) });
@@ -60,7 +61,7 @@ export function agentRoutes(deps: AgentDeps) {
       const abort = new AbortController();
       stream.onAbort(() => abort.abort());
       try {
-        for await (const event of runAgent({ message, history, skills: body.skills, profile, llm: deps.llm, search: deps.search, signal: abort.signal })) {
+        for await (const event of runAgent({ message, history, skills: body.skills, profile, llm: deps.llm, search: deps.search, processes: deps.processes, signal: abort.signal })) {
           if (event.type === 'delta') await stream.writeSSE({ event: 'delta', data: JSON.stringify({ text: event.text }) });
           else if (event.type === 'tool') await stream.writeSSE({ event: 'tool', data: JSON.stringify({ name: event.name, summary: event.summary }) });
           else {

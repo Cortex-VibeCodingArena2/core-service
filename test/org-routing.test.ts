@@ -4,7 +4,7 @@ import { findMemberByNameOrEmail, SEED_ORG_MEMBERS } from '../src/governance/org
 import { resolveAlertRecipients, withRecipients } from '../src/governance/routing.js';
 import { canViewAlert, canViewOrg, selectCandidateProcesses } from '../src/governance/service.js';
 import { SEED_PROCESSES } from '../src/governance/store.js';
-import type { AlertRecord, ProcessRecord } from '../src/governance/types.js';
+import { EMPTY_SCOPE, type AlertRecord, type ProcessRecord } from '../src/governance/types.js';
 import { event } from './helpers.js';
 
 const TECH_PROC: ProcessRecord = {
@@ -14,6 +14,9 @@ const TECH_PROC: ProcessRecord = {
   summary: 'Revue croisée obligatoire avant toute mise en production SEPA.',
   owner: 'Thomas Bernard',
   status: 'validated',
+  version: 1,
+  appliesTo: EMPTY_SCOPE,
+  calls: [],
   sourceKind: 'report',
   sourceLabel: 'Audit Tech',
   steps: ['Revue croisée par un pair', 'Déploiement staging puis production'],
@@ -31,6 +34,9 @@ const FINANCE_PROC: ProcessRecord = {
   summary: 'Double validation au-delà de 2 500 €.',
   owner: 'Claire Laurent',
   status: 'validated',
+  version: 1,
+  appliesTo: EMPTY_SCOPE,
+  calls: [],
   sourceKind: 'google',
   sourceLabel: 'Drive Finance',
   steps: ['Vérification devis', 'Double validation écrite'],
