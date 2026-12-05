@@ -34,7 +34,7 @@ Frontend (Next.js) ──▶ api-gateway :8080 ──▶ authentication-service 
 | Google Workspace | Mails, Google Docs, fichiers Drive, événements d'agenda | `private`, `restricted` ou `domain` selon le partage |
 | Textes juridiques | Articles du RGPD, de l'AI Act, du Code du travail, fiches CNIL (un événement par article) | `public` |
 
-Le format d'entrée est le `CanonicalEvent` défini dans [`integration-service/src/canonical.ts`](https://github.com/Cortex-VibeCodingArena2/integration-service). Le contrat d'envoi est dans [`integration-service/docs/CORE_INGEST.md`](https://github.com/Cortex-VibeCodingArena2/integration-service).
+Le contrat d’envoi est décrit dans [`integration-service/docs/CORE_INGEST.md`](https://github.com/Cortex-VibeCodingArena2/integration-service/blob/develop/docs/CORE_INGEST.md). Le connecteur Google en cours de transfert vers l’API gateway produit le même format canonique. Sa PR stocke les événements côté gateway. L’envoi des lots au core reste à câbler côté producteur. [PR du connecteur Google](https://github.com/Cortex-VibeCodingArena2/api-gateway/pull/1)
 
 ---
 
@@ -91,28 +91,29 @@ Pour chaque événement :
 5. **Supprimé** : supprimer le document et ses chunks.
 6. À la fin du lot : `onDocumentsChanged(clés modifiées ou supprimées)`.
 
-Les événements Google ont un `event_id` par utilisateur : le même Google Doc vu par deux personnes arrive deux fois. On indexe **une seule fois** par `documentKey`, et on fusionne les permissions (union des `read_emails` et `read_users`).
+Les événements Google ont un `event_id` par utilisateur. Un document est indexé une seule fois par `documentKey`. Chaque propriétaire d’import a son propre instantané de droits. La suppression d’un import retire ces droits. Le contenu disparaît lorsque le dernier import est supprimé.
 
 ### 2. Découpage selon le type de contenu
 
 | `content_type` | Découpage |
 |---|---|
 | `regulation` | **Un chunk par article**, déjà découpé par l'ingestion. Ne pas redécouper sauf article très long, et garder `law` et `article` en métadonnées pour citer « Article 33 du RGPD ». |
-| `doc` | Par titres et paragraphes, environ 500 à 800 tokens, avec un chevauchement d'environ 15 %. Préfixer chaque chunk du titre du document. |
+| `doc` | Par paragraphes ou mots, avec une limite de 1 500 caractères et un chevauchement de 225 caractères. Chaque passage reprend le titre. |
 | `message` | Un chunk par mail (le sujet en préfixe). Découper seulement s'il est long. |
 | `event`, `file`, `ticket` | Un seul chunk : titre, contenu et métadonnées utiles. |
 
 ### 3. Stockage (PostgreSQL + pgvector)
 
 ```
-documents  (document_key PK, connector, source_tool, source_id, title, url, content_type,
-            author_email, timestamp, content_hash, visibility, read_emails text[],
-            read_users text[], metadata jsonb, updated_at)
-chunks     (id PK, document_key FK → documents ON DELETE CASCADE, position, text,
-            embedding vector(N), tsv tsvector)
+documents            (document_key PK, connector, source_tool, source_id, title, url,
+                      content_type, author_email, author_name, timestamp, content_hash,
+                      embedding_model, metadata jsonb, updated_at)
+document_permissions (document_key FK, owner_user_id, visibility, domain, observed_at,
+                      read_emails text[], read_users text[])
+chunks               (document_key FK, position, excerpt, embedding vector(384), tsv tsvector)
 ```
 
-- `N` dépend du modèle d'embeddings (`EMBEDDING_MODEL`). Le changer impose de tout réindexer.
+- Le modèle local par défaut est `Xenova/multilingual-e5-small` (384 dimensions), chargé avec Transformers.js. Un changement de modèle impose de réindexer. Un changement de dimension exige aussi une migration du schéma.
 - Index HNSW sur `embedding`, index GIN sur `tsv` (configuration `french`).
 
 ### 4. Recherche hybride, filtrée par droits
@@ -122,13 +123,20 @@ chunks     (id PK, document_key FK → documents ON DELETE CASCADE, position, te
 - Le **filtre de droits s'applique dans la requête SQL, avant le classement**. On ne filtre jamais après coup :
 
 ```sql
-WHERE d.visibility = 'public'
-   OR (d.visibility = 'domain' AND split_part(d.author_email, '@', 2) = :user_domain)
-   OR :user_email = ANY (d.read_emails)
-   OR :user_id    = ANY (d.read_users)
+WHERE EXISTS (
+  SELECT 1
+  FROM document_permissions p
+  WHERE p.document_key = d.document_key
+    AND (
+      p.visibility = 'public'
+      OR (p.visibility = 'domain' AND p.domain = :user_domain)
+      OR :user_email = ANY (p.read_emails)
+      OR :user_id = ANY (p.read_users)
+    )
+)
 ```
 
-Un utilisateur ne reçoit donc jamais un extrait d'un document qu'il ne pourrait pas ouvrir dans Google Drive.
+L’identité fournie à `searchKnowledge()` détermine les passages accessibles. Une entrée `read_roles` ou `read_services` seule ne donne pas accès tant que l’agent ne fournit pas ces attributs.
 
 ### 5. Citations
 
@@ -249,14 +257,18 @@ src/
 | Variable | Description |
 |---|---|
 | `PORT` | Port d'écoute, `3003` par défaut |
-| `DATABASE_URL` | PostgreSQL avec pgvector |
+| `STORE` | `postgres` par défaut, `memory` pour le développement local |
+| `DATABASE_URL` | PostgreSQL avec pgvector, obligatoire avec `STORE=postgres` |
 | `LLM_API_KEY` | Clé du fournisseur LLM |
 | `LLM_MODEL` | Modèle utilisé par l'agent |
-| `EMBEDDING_API_KEY` | Clé du fournisseur d'embeddings (peut être la même) |
-| `EMBEDDING_MODEL` | Modèle d'embeddings ; fixe la dimension `N` des vecteurs |
+| `EMBEDDING_PROVIDER` | `local` par défaut, `fake` pour la démo et les tests |
+| `EMBEDDING_MODEL` | Modèle d’embeddings local, `Xenova/multilingual-e5-small` par défaut |
+| `EMBEDDING_DIM` | 384, conformément à la migration |
+| `MODELS_DIR` | Cache local des modèles, `.cache/models` par défaut |
+| `EMBEDDING_OFFLINE` | `true` utilise uniquement le modèle déjà téléchargé |
 | `INTERNAL_TOKEN` | Secret partagé avec l'integration-service pour `/internal/*` |
 
-Les secrets vont dans un fichier `.env` local, jamais commité. Un `.env.example` sans valeurs sera fourni.
+Copier `.env.example` vers `.env` et renseigner les secrets localement.
 
 ---
 
@@ -271,40 +283,44 @@ Les secrets vont dans un fichier `.env` local, jamais commité. Un `.env.example
 
 ### Prototype RAG avec données fictives
 
-Avec Node.js 24 ou supérieur, depuis ce dépôt dans PowerShell :
+Avec Node.js 22 (22.12 minimum), depuis ce dépôt dans PowerShell :
 
 ```powershell
 npm.cmd ci
+npm.cmd run typecheck
 npm.cmd run rag:demo -- "article 17"
-npm.cmd run rag:demo -- "avertir fuite"
 npm.cmd run rag:demo -- "OPALINE-739" visiteur
 npm.cmd run rag:demo -- "OPALINE-739" lea
 npm.cmd test
 ```
 
-Le prototype embarque [PostgreSQL via PGlite avec pgvector](https://pglite.dev/docs/about) et crée sa base locale dans `data/rag-demo/`. Chaque lancement charge [les quatre documents fictifs](fixtures/rag-documents.json) sans créer de doublons. Les deux premières requêtes retrouvent l’article 17 par recherche hybride. Les deux suivantes permettent de vérifier que la fiche interne est accessible à Léa uniquement parmi les deux identités proposées.
-
-La démo combine la distance cosinus de pgvector et la recherche plein texte en français. Elle utilise des vecteurs de mots et de synonymes de test. Par défaut, elle affiche un extrait avec sa source et fonctionne sans clé API, serveur PostgreSQL ni modèle de langage. Le service HTTP et l’ingestion de `CanonicalEvent` font partie de l’architecture prévue ci-dessus.
-
-Pour générer une réponse, démarre Ollama en local et choisis un modèle téléchargé affiché par `ollama list` :
+La démo exécute les migrations pgvector en mémoire et charge [quatre événements fictifs au format canonique](fixtures/rag-documents.json). Elle affiche le passage et sa source. Le visiteur ne voit pas la fiche Orion. Léa y a accès. Les vecteurs de la démo sont déterministes par défaut. Pour utiliser le modèle local :
 
 ```powershell
-$env:RAG_OLLAMA_MODEL = 'nom-du-modele-local'
+npm.cmd run models:download
+$env:EMBEDDING_PROVIDER = 'local'
+$env:EMBEDDING_OFFLINE = 'true'
 npm.cmd run rag:demo -- "Quel est le délai de notification ?"
-Remove-Item Env:RAG_OLLAMA_MODEL
+Remove-Item Env:EMBEDDING_PROVIDER, Env:EMBEDDING_OFFLINE
 ```
 
-Le modèle reçoit la question et les passages accessibles retrouvés. La démo affiche ensuite la réponse et les sources consultées. [Documentation de l’API Ollama](https://docs.ollama.com/api/chat)
+La génération de réponses relève de l’agent. Il peut charger le module RAG via `RAG_MODE=real` sur [la PR de l’agent](https://github.com/Cortex-VibeCodingArena2/core-service/pull/3). Le gestionnaire d’ingestion accepte le callback `onDocumentsChanged` que l’agent fournit pour invalider son cache.
 
-### Service complet
-
-> À compléter une fois le code en place.
+### Serveur et PostgreSQL
 
 ```bash
 npm ci
-cp .env.example .env   # puis remplir les valeurs
+cp .env.example .env
+docker compose up -d --wait postgres
 npm run db:migrate
+npm run models:download
 npm run dev
 ```
 
-Pour avoir des données sans Google : lancer l'integration-service en mode mock (`GOOGLE_MODE=mock`, `STORE=memory`), se connecter, lancer une synchro, puis `npm run ingest:legal:snapshot` côté integration-service.
+Renseigner `INTERNAL_TOKEN` (32 caractères ou plus) dans `.env` avant de démarrer. Envoyer le lot fictif via `POST /internal/ingest` avec cet en-tête depuis un second terminal :
+
+```powershell
+curl.exe -fsS -X POST http://localhost:3003/internal/ingest -H "x-internal-token: $env:INTERNAL_TOKEN" -H "Content-Type: application/json" --data-binary "@fixtures/rag-documents.json"
+```
+
+Définir `$env:INTERNAL_TOKEN` dans le terminal client avec la même valeur que dans `.env`. Pour le test PostgreSQL, renseigner `RAG_TEST_DATABASE_URL` vers une base dédiée avec l’extension pgvector disponible, puis lancer `npm run test:e2e`.

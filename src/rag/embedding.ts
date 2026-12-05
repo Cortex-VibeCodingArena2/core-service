@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { EMBEDDING_DIM } from '../db/schema.js';
 
 const stopWords = new Set(
   'a au aux avec c ce ces comment d dans de des du en est et il l la le les leur n ne on ou par pas pour qu que quel quelle quels quelles qui s se sur un une y'.split(' '),
@@ -12,18 +13,17 @@ const synonyms = new Map([
   ['archiver', 'conservation'], ['archivage', 'conservation'], ['conserver', 'conservation'],
 ]);
 
-export function demoEmbedding(text: string): string | null {
+export function demoEmbedding(text: string): number[] {
   const normalized = text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
   const tokens = normalized.match(/[\p{L}\p{N}]+/gu) ?? [];
   const features = new Set(tokens.filter((token) => !stopWords.has(token))
     .map((token) => synonyms.get(token) ?? token));
-  if (features.size === 0) return null;
-
-  const values = Array<number>(512).fill(0);
+  const values = Array<number>(EMBEDDING_DIM).fill(0);
   for (const feature of features) {
     const hash = createHash('sha256').update(feature).digest();
     const bucket = hash.readUInt16BE(0) % values.length;
-    values[bucket] += hash[2] % 2 === 0 ? 1 : -1;
+    const sign = hash.readUInt8(2) % 2 === 0 ? 1 : -1;
+    values[bucket] = (values[bucket] ?? 0) + sign;
   }
-  return JSON.stringify(values);
+  return values;
 }

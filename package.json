@@ -1,16 +1,43 @@
 {
-  "name": "core-service",
+  "name": "@cortex/core-service",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=24"
+    "node": ">=22.12.0 <23"
   },
   "scripts": {
-    "rag:demo": "node src/rag/demo.ts",
-    "test": "node --test tests/rag.test.ts"
+    "dev": "tsx watch --env-file-if-exists=.env src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node --env-file-if-exists=.env dist/index.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "test": "tsx --test test/*.test.ts",
+    "test:e2e": "tsx --test test/e2e/*.test.ts",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "tsx --env-file-if-exists=.env src/db/migrate.ts",
+    "models:download": "tsx --env-file-if-exists=.env src/rag/download.ts",
+    "rag:demo": "tsx src/rag/demo.ts"
   },
   "dependencies": {
-    "@electric-sql/pglite": "^0.6.1",
-    "@electric-sql/pglite-pgvector": "^0.1.1"
+    "@electric-sql/pglite": "0.6.1",
+    "@electric-sql/pglite-pgvector": "0.1.1",
+    "@hono/node-server": "2.1.11",
+    "@huggingface/transformers": "4.3.2",
+    "drizzle-orm": "0.45.4",
+    "hono": "4.13.23",
+    "pg": "8.23.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "@types/pg": "8.23.1",
+    "drizzle-kit": "0.31.11",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3"
+  },
+  "overrides": {
+    "@esbuild-kit/core-utils": {
+      "esbuild": "0.25.12"
+    }
   }
 }

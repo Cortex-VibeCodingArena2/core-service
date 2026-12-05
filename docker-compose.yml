@@ -1,0 +1,20 @@
+# PostgreSQL + pgvector pour le développement local du core-service.
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: cortex
+      POSTGRES_PASSWORD: cortex
+      POSTGRES_DB: core
+    ports:
+      - "127.0.0.1:${CORE_PG_PORT:-5433}:5432"
+    volumes:
+      - core-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cortex -d core"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  core-pg:
