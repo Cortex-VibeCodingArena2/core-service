@@ -26,8 +26,8 @@ export class SourceRegistry {
   /** Sources citées dans le texte ([S1], [S2][S3]…) ; toutes celles vues si aucune n'est citée. */
   cited(answer: string): NumberedPassage[] {
     const ids = new Set([...answer.matchAll(/\[(S\d+)\]/g)].map((m) => m[1]));
-    const cited = this.all().filter((p) => ids.has(p.id));
-    return cited.length > 0 ? cited : this.all();
+    // Seules les sources réellement citées sont renvoyées : une réponse sans citation n'affiche aucune source.
+    return this.all().filter((p) => ids.has(p.id));
   }
 }
 

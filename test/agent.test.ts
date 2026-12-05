@@ -5,6 +5,7 @@ import { fakeSearchKnowledge } from '../src/agent/fake-rag.js';
 import { createFakeLlm } from '../src/agent/fake-llm.js';
 import { runAgent, type AgentEvent } from '../src/agent/loop.js';
 import { DEMO_PROFILES } from '../src/agent/profiles.js';
+import { createFakeChallenger } from '../src/agent/challenger.js';
 import { SourceRegistry, runTool } from '../src/agent/tools.js';
 import type { LlmChunk, LlmClient, LlmRequest } from '../src/agent/types.js';
 import { answerCacheSize, clearAnswerCache, normalizeQuestion, onDocumentsChanged } from '../src/cache/answers.js';
@@ -161,5 +162,41 @@ describe('boucle', () => {
     assert.equal(requests[0]!.promptCacheKey, requests[1]!.promptCacheKey);
     assert.deepEqual({ p: done.usage.promptTokens, c: done.usage.cachedTokens, n: done.usage.llmCalls }, { p: 300, c: 192, n: 2 });
     assert.equal(getCostInsights().tokens.servedByPromptCache, 192);
+  });
+});
+
+describe('sources et Challenger factice', () => {
+  const passage = (key: string) => ({
+    documentKey: key, title: key, url: null, excerpt: 'texte', score: 1, contentType: 'doc', author: null,
+    timestamp: '2026-12-01T00:00:00.000Z', metadata: {},
+  });
+
+  it('une réponse sans citation ne renvoie aucune source', () => {
+    const registry = new SourceRegistry();
+    registry.add([passage('a'), passage('b')]);
+    assert.deepEqual(registry.cited('Rien trouvé dans les documents accessibles.'), []);
+    assert.deepEqual(registry.cited('Voir [S2].').map((p) => p.documentKey), ['b']);
+  });
+
+  it("n'escalade pas une réponse du chat qui dit ne rien avoir trouvé", async () => {
+    const verdict = await createFakeChallenger().verify({
+      question: "Que s'est-il passé sur l'export RGPD ?",
+      answer: 'Aucun document interne ne mentionne une fuite ou une violation de données.',
+      sources: [], internalPassages: [], legalPassages: [],
+    });
+    assert.notEqual(verdict.status, 'contradiction');
+    assert.equal(verdict.escalateToDpo, false);
+  });
+});
+
+describe('routage juridique', () => {
+  it('charge le skill conformite pour une question RGPD, même sans appel load_skill', async () => {
+    const events: AgentEvent[] = [];
+    for await (const e of runAgent({
+      message: "Que s'est-il passé sur l'export RGPD ?", history: [{ role: 'user', content: 'Bonjour' }, { role: 'assistant', content: 'Bonjour !' }],
+      skills: [], profile: DEMO_PROFILES['thomas']!, llm: createFakeLlm(), search: fakeSearchKnowledge,
+    })) events.push(e);
+    const done = events.find((e) => e.type === 'done');
+    assert.ok(done && done.type === 'done' && done.skills.includes('conformite'));
   });
 });

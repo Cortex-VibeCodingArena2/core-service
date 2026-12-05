@@ -9,7 +9,9 @@ import type { ChatMessage, LlmClient, SearchKnowledge, ToolCall, Usage, UserProf
 // jusqu'à une réponse sans appel d'outil (au plus MAX_TOOL_ROUNDS tours).
 
 export const MAX_TOOL_ROUNDS = 6;
-const PREFETCH_K = 6;
+// Passages préchargés par corpus : le juridique ne doit jamais être évincé par l'interne, et inversement.
+const PREFETCH_K = 4;
+const LEGAL_QUESTION = /\b(rgpd|cnil|ai act|dpo|donn[ée]es personnelles|conformit[ée]|code du travail|violation de donn[ée]es)\b/i;
 
 export type AgentEvent =
   | { type: 'delta'; text: string }
@@ -65,7 +67,10 @@ export async function* runAgent(input: AgentInput): AsyncGenerator<AgentEvent> {
   // Skills des tours précédents : ils rejoignent le préfixe stable (point 3), dans l'ordre de chargement.
   const loadedSkills = new Set<string>();
   const skillBlocks: { name: string; content: string }[] = [];
-  for (const name of input.skills) {
+  // Routage déterministe : une question juridique charge toujours le skill conformite, même quand
+  // l'historique pousse le modèle à répondre sans outil.
+  const requested = [...input.skills, ...(LEGAL_QUESTION.test(input.message) ? ['conformite'] : [])];
+  for (const name of requested) {
     if (!isSkillName(name) || loadedSkills.has(name)) continue;
     loadedSkills.add(name);
     skillBlocks.push({ name, content: await loadSkillContent(name) });
@@ -73,7 +78,11 @@ export async function* runAgent(input: AgentInput): AsyncGenerator<AgentEvent> {
 
   // Passages pour la question courante (point 5) : une première recherche évite un tour d'outil.
   const sources = new SourceRegistry();
-  const passages = sources.add(await input.search({ query: input.message, user, k: PREFETCH_K }));
+  const [internalHits, legalHits] = await Promise.all([
+    input.search({ query: input.message, user, k: PREFETCH_K, filters: { corpus: 'internal' } }),
+    input.search({ query: input.message, user, k: PREFETCH_K, filters: { corpus: 'legal' } }),
+  ]);
+  const passages = sources.add([...internalHits, ...legalHits]);
 
   const context = assembleContext({ loadedSkills: skillBlocks, profile: input.profile, passages, history: input.history, userMessage: input.message });
   const messages: ChatMessage[] = [...context.messages];
