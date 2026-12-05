@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { getCostInsights } from '../cache/stats.js';
 import type { KnowledgeStore } from '../rag/types.js';
 import { createFakeChallenger } from './challenger.js';
+import { demoDpoContact } from '../demo-data.js';
 import { DEMO_PAGE } from './demo-page.js';
 import { FAKE_PASSAGES } from './fake-rag-data.js';
 import { runAgent } from './loop.js';
@@ -201,7 +202,7 @@ export function agentRoutes(deps: AgentDeps) {
     const user = { id: profile.id, email: profile.email, domain: profile.domain, role: profile.role };
     const legal = await deps.search({ query: 'RGPD CNIL AI Act Code du travail', user, k: 8, filters: { corpus: 'legal' } });
     return c.json({
-      dpo: 'Camille (DPO)',
+      dpo: demoDpoContact(),
       legalDocuments: legal.map((p) => ({ documentKey: p.documentKey, title: p.title, url: p.url, metadata: p.metadata })),
     });
   });

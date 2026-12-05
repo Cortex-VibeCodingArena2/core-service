@@ -1,98 +1,111 @@
 import { desc, eq } from 'drizzle-orm';
 import { createDb } from '../db/index.js';
 import { alerts, processes } from '../db/schema.js';
+import { demoCompany, demoPersonas } from '../demo-data.js';
 import type { AlertRecord, GovernanceStore, ProcessRecord } from './types.js';
+
+const companyDomain = demoCompany()?.domain ?? 'cortex-demo.fr';
+const personas = demoPersonas() ?? [];
+const personaName = (id: string, fallback: string) => personas.find((p) => p.id === id)?.name ?? fallback;
+const personaEmail = (id: string, fallback: string) => personas.find((p) => p.id === id)?.email ?? fallback;
+
+const DIRECTION_OWNER = personaName('alexandre', 'Alexandre');
+const FINANCE_OWNER = personaName('claire', 'Claire Laurent');
+const FINANCE_EMAIL = personaEmail('claire', `claire@${companyDomain}`);
+const TECH_LEAD = personaName('thomas', 'Thomas Bernard');
+const DPO_OWNER = personaName('camille', 'Camille Petit');
+const SEPA_OWNER = personaName('marc', 'Marc Lefèvre');
 
 export const SEED_PROCESSES: ProcessRecord[] = [
   {
     id: 'proc-billing-01',
-    title: 'Validation des factures & achats fournisseurs',
+    title: 'Suivi trésorerie & validation des dépenses cloud / fournisseurs',
     department: 'Finance',
     summary:
-      'Encadre toute dépense fournisseur supérieure à 2 500 € avant engagement ou règlement, afin d’éviter les engagements non budgétés et les doublons.',
-    owner: 'Alexandre Moreau',
+      'Encadre le suivi mensuel de la trésorerie (seuil d’alerte 150 000 €), le contrôle des dérives cloud (+12 % sur staging) et la double validation des engagements fournisseurs.',
+    owner: FINANCE_OWNER,
     status: 'validated',
     sourceKind: 'google',
-    sourceLabel: 'Google Drive · Politique_Achats_2026.pdf + fils Gmail Finance',
+    sourceLabel: 'Google Drive · Trésorerie et prévision financière T1 + Gmail Finance',
     steps: [
-      'Réception du devis ou de la facture sur finance@entreprise.fr et dépôt dans Drive / Achats.',
-      'Vérification de la ligne budgétaire et de l’absence de doublon par le responsable de service.',
-      'Double validation écrite (Manager + Direction) obligatoire pour tout montant > 2 500 € HT.',
-      'Archivage du bon validé avec référence de facture avant mise en paiement.',
+      `Réception du devis ou de la facture auprès de ${FINANCE_OWNER} (${FINANCE_EMAIL}) et dépôt dans Drive.`,
+      'Vérification de la ligne budgétaire et de l’impact sur la projection de trésorerie (seuil 150 000 €).',
+      'Arrêt planifié des environnements de staging la nuit et revue des dérives cloud > 10 %.',
+      `Double validation écrite (Finance + ${DIRECTION_OWNER}) avant tout engagement fournisseur significatif.`,
     ],
     rules: [
       {
         id: 'r-bill-1',
-        text: 'Aucun bon de commande ou règlement > 2 500 € HT ne peut être envoyé sans double validation écrite.',
+        text: 'Toute dérive cloud > 10 % ou dépense impactant la marge sous 150 000 € doit être validée par la Direction.',
         severity: 'critical',
       },
       {
         id: 'r-bill-2',
-        text: 'Toute modification de RIB fournisseur doit faire l’objet d’un contre-appel enregistré.',
-        severity: 'critical',
+        text: 'Les environnements de staging doivent être coupés la nuit pour maîtriser la facture cloud.',
+        severity: 'warning',
       },
     ],
     targetRoles: ['direction', 'finance'],
     updatedAt: '2026-12-03T10:00:00.000Z',
     validatedAt: '12 nov. 2026',
-    validatedBy: 'Alexandre Moreau',
+    validatedBy: DIRECTION_OWNER,
   },
   {
     id: 'proc-sepa-02',
-    title: 'Déploiement & continuité de la passerelle SEPA',
+    title: 'Déploiement & continuité de la facturation SEPA',
     department: 'Ingénierie',
     summary:
-      'Garantit la traçabilité des mises en production sur la facturation récurrente et impose une documentation partagée pour éviter tout point de défaillance unique.',
-    owner: 'Camille Petit',
+      'Garantit la traçabilité des mises en production du service de facturation (XML ISO 20022, webhooks SEPA) et impose un binôme documenté pour réduire le bus factor (96 %).',
+    owner: TECH_LEAD,
     status: 'validated',
-    sourceKind: 'report',
-    sourceLabel: 'Rapport importé · Audit_Continuite_Tech_Q4.md',
+    sourceKind: 'google',
+    sourceLabel: 'Google Drive · Procédure de déploiement — service de facturation & Runbook SEPA',
     steps: [
-      'Ouverture d’une fiche de changement liant le commit et le périmètre d’impact client.',
-      'Revue croisée obligatoire par un second développeur avant fusion en production.',
-      'Mise à jour du runbook SEPA dans l’espace partagé en cas de nouvelle variable ou dépendance.',
+      'Valider les tests d’intégration et les migrations SQL sur staging avant fusion sur develop.',
+      'Revue croisée obligatoire et consolidation du ticket TECH-042 (documentation API SEPA) pour éviter les doublons.',
+      `Vérifier /readyz, la réconciliation des R-transactions et les webhooks SEPA avec l’équipe Tech (${TECH_LEAD} & ${SEPA_OWNER}).`,
     ],
     rules: [
       {
         id: 'r-sepa-1',
-        text: 'Toute mise en production sur la facturation nécessite une revue par un pair documentée.',
+        text: 'Toute mise en production sur la facturation SEPA nécessite des tests d’intégration validés sur staging.',
         severity: 'critical',
       },
       {
         id: 'r-sepa-2',
-        text: 'Les procédures critiques doivent être maîtrisées par au moins deux personnes identifiées.',
+        text: 'Les procédures critiques (mandats XML ISO 20022, worker sepa-settlement) doivent être maîtrisées par au moins deux personnes.',
         severity: 'warning',
       },
     ],
     targetRoles: ['direction', 'tech', 'hr_dpo'],
     updatedAt: '2026-12-01T14:00:00.000Z',
     validatedAt: '9 nov. 2026',
-    validatedBy: 'Alexandre Moreau',
+    validatedBy: DIRECTION_OWNER,
   },
   {
     id: 'proc-rgpd-03',
-    title: 'Partage de fichiers contenant des données clients',
+    title: 'Conformité RGPD — conservation des CV & données clients',
     department: 'Conformité & RGPD',
     summary:
-      'Définit les règles d’anonymisation et de durée de conservation avant tout dépôt sur Drive/SharePoint ou envoi par e-mail.',
-    owner: 'Camille Petit',
+      'Encadre la durée de conservation des candidatures (limite CNIL de 2 ans vs 5 ans actuellement en base interne) et interdit tout partage en clair d’IBAN ou coordonnées personnelles.',
+    owner: DPO_OWNER,
     status: 'draft',
-    sourceKind: 'microsoft',
-    sourceLabel: 'Proposition IA · SharePoint Conformité & e-mails DPO',
+    sourceKind: 'google',
+    sourceLabel: 'Google Drive · Politique RH interne — conservation des CV candidats & Gmail DPO',
     steps: [
-      'Suppression ou pseudonymisation des coordonnées personnelles avant export CSV/Excel.',
-      'Restriction de l’accès au dossier cible au strict besoin métier.',
-      'Purge automatique des exports temporaires sous 30 jours et des CV sous 2 ans (CNIL).',
+      'Purger les CV et dossiers des candidats non retenus au-delà de 2 ans après le dernier contact (recommandation CNIL).',
+      'Masquer ou bloquer tout IBAN et numéro de téléphone personnel avant partage ou indexation (Data Cleaner).',
+      `Signaler immédiatement tout incident impliquant des données personnelles à ${DPO_OWNER} (délai CNIL 72 h, RGPD Art. 33).`,
     ],
     rules: [
       {
         id: 'r-rgpd-1',
-        text: 'Interdiction de déposer un export client non anonymisé dans un dossier partagé à toute l’entreprise.',
+        text: 'Interdiction de transmettre un IBAN ou des coordonnées personnelles en clair dans les échanges non protégés.',
         severity: 'critical',
       },
       {
         id: 'r-rgpd-2',
-        text: 'Tout incident impliquant des données personnelles doit être signalé au DPO sous 24 h (délai CNIL 72 h).',
+        text: 'Les CV des candidats non retenus ne doivent pas être conservés plus de 2 ans sans accord exprès (CNIL).',
         severity: 'critical',
       },
     ],
@@ -107,15 +120,15 @@ export const SEED_ALERTS: AlertRecord[] = [
     kind: 'process_drift',
     severity: 'warning',
     status: 'open',
-    title: 'Bon de commande envoyé sans double validation',
-    shortContext: 'Écart détecté sur « Validation des factures & achats fournisseurs »',
-    sourceLabel: 'Gmail · Re: Renouvellement licence CloudScale (4 800 € HT)',
+    title: 'Dérive cloud +12 % — environnements de staging laissés allumés',
+    shortContext: 'Écart détecté sur « Suivi trésorerie & validation des dépenses cloud / fournisseurs »',
+    sourceLabel: 'Gmail · Dérive cloud +12 % — alerte Finance',
     sourceTool: 'gmail',
     createdAt: '2026-12-05T09:42:00.000Z',
     relatedProcessId: 'proc-billing-01',
-    relatedProcessTitle: 'Validation des factures & achats fournisseurs',
+    relatedProcessTitle: 'Suivi trésorerie & validation des dépenses cloud / fournisseurs',
     rawExcerpt:
-      '« Bonjour, je confirme l’accord pour le renouvellement annuel à 4 800 € HT, vous pouvez lancer la facturation dès cette semaine. » — envoyé sans copie ni validation écrite de la Direction.',
+      'La facture cloud progresse de +12 % ce mois-ci à cause des environnements de staging laissés allumés la nuit. Projection de février à 162 400 € pour un seuil d’alerte de 150 000 € (trésorerie disponible : 184 250 €).',
     targetRoles: ['direction', 'finance'],
   },
   {
@@ -123,14 +136,14 @@ export const SEED_ALERTS: AlertRecord[] = [
     kind: 'legal_risk',
     severity: 'critical',
     status: 'open',
-    title: 'Export clients non anonymisé sur un dossier partagé',
-    shortContext: 'Risque RGPD (Art. 32 & 33) · Bloqué avant indexation',
-    sourceLabel: 'Google Drive · /Exports_Partages/Clients_Novembre.csv',
-    sourceTool: 'google_drive',
+    title: 'IBAN et téléphones en clair détectés — bloqué par le Data Cleaner',
+    shortContext: 'Risque RGPD (Art. 32 & 33) · Mis en quarantaine avant indexation',
+    sourceLabel: 'Gmail · TR: Remboursement client avec IBAN en clair',
+    sourceTool: 'gmail',
     createdAt: '2026-12-05T09:14:00.000Z',
     legalReference: 'RGPD Art. 32 & 33 · Minimisation & sécurité des données',
     rawExcerpt:
-      'Fichier CSV contenant 142 numéros de téléphone personnels et adresses e-mail nominatives déposé dans un dossier accessible à toute l’organisation. Exclu automatiquement de la base vectorielle.',
+      'Un ticket support transféré contenait un IBAN et des numéros de téléphone personnels en clair. Contenu automatiquement mis en quarantaine avant indexation et signalé au DPO.',
     targetRoles: ['direction', 'hr_dpo'],
   },
   {
@@ -138,16 +151,16 @@ export const SEED_ALERTS: AlertRecord[] = [
     kind: 'knowledge_concentration',
     severity: 'critical',
     status: 'open',
-    title: 'Connaissance critique concentrée sur une seule personne',
-    shortContext: 'Marc Lefèvre détient 94 % de la documentation SEPA & facturation',
-    sourceLabel: 'Analyse corpus · 17 documents techniques & runbooks',
-    sourceTool: 'internal',
+    title: 'Connaissance critique SEPA concentrée sur une seule personne',
+    shortContext: `${SEPA_OWNER} traite 96 % des tickets SEPA et part en congés la semaine prochaine`,
+    sourceLabel: 'Google Drive & Agenda · Runbook SEPA & ticket TECH-042',
+    sourceTool: 'google_drive',
     createdAt: '2026-12-05T08:30:00.000Z',
-    relatedPerson: 'Marc Lefèvre',
+    relatedPerson: SEPA_OWNER,
     relatedProcessId: 'proc-sepa-02',
-    relatedProcessTitle: 'Déploiement & continuité de la passerelle SEPA',
+    relatedProcessTitle: 'Déploiement & continuité de la facturation SEPA',
     rawExcerpt:
-      'Sur les 6 derniers mois, 16 des 17 documents et procédures liés au moteur de facturation récurrente et à la passerelle SEPA ont pour auteur unique Marc Lefèvre, sans binôme identifié.',
+      `96 % des tickets et opérations sur la facturation SEPA (mandats XML ISO 20022, R-transactions, worker sepa-settlement) passent uniquement par ${SEPA_OWNER}, absent la semaine prochaine. Transfert prioritaire et consolidation du ticket TECH-042 requis.`,
     targetRoles: ['direction', 'tech', 'hr_dpo'],
   },
 ];
