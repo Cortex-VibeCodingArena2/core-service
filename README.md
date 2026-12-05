@@ -2,134 +2,180 @@
 
 > Y'a tout dedans : l'agent, son contexte, ses skills, le RAG et le cache.
 
-Le `core-service` est le cerveau de **Cortex** (Company Brain). Cortex se branche **en surcouche** sur les outils existants de l'entreprise (Google Workspace pour la démo, Microsoft 365 ensuite). L'entreprise n'a rien à migrer.
+Le `core-service` est le cerveau de **Cortex** (Company Brain). Cortex se branche **en surcouche** sur les outils existants de l'entreprise : elle n'a rien à migrer.
 
-Le core-service **ne parle jamais directement à Google ou Microsoft**. C'est l'`ingestion-service` qui récupère les données et les pousse ici, déjà normalisées. Le core travaille uniquement sur des **données locales**, organisées comme il veut, et on peut le développer avec de fausses données sans attendre les connecteurs.
+Le core-service **ne parle jamais directement à Google ni aux sites juridiques**. L'`integration-service` récupère les données, les normalise au format `CanonicalEvent` et les pousse ici. Le core travaille uniquement sur des **données locales**, organisées comme il veut, et on peut le développer sans attendre les connecteurs (mode mock).
 
 ---
 
 ## Place dans l'architecture
 
 ```
-Frontend (Next.js) ──▶ api-gateway :8080 ──▶ authentication-service :3001  (Better Auth, Google OAuth2, JWKS)
-                                     │                    ▲
-                                     │                    │ token Google (route interne)
-                                     │                    │
-                                     │         ingestion-service  ──▶ Google Drive / Gmail / Calendar
-                                     │                    │            (Microsoft 365 plus tard)
-                                     │                    │ POST /internal/ingest
-                                     ▼                    ▼
-                                   core-service :3002  ◀── ce repo
-                                     ├─ Agent (boucle unique + skills)
-                                     ├─ RAG (Postgres + pgvector)
-                                     └─ Cache (prompt + réponses)
+Frontend (Next.js) ──▶ api-gateway :8080 ──▶ authentication-service :3001  (Better Auth, JWKS)
+                                     │
+                                     ├─────▶ integration-service :3002 ──▶ Google Workspace (privé, OAuth par utilisateur)
+                                     │                │                ──▶ EUR-Lex, Légifrance, CNIL (public)
+                                     │                │ POST /internal/ingest
+                                     ▼                ▼
+                                   core-service :3003  ◀── ce repo
+                                     ├─ RAG     (pgvector + recherche plein texte)
+                                     ├─ Agent   (boucle unique + skills)
+                                     └─ Cache   (prompt + réponses)
 ```
 
-- Le core-service est **privé** : seuls la gateway et l'ingestion-service l'appellent.
-- La gateway vérifie le JWT (EdDSA, via JWKS) et transmet l'identité dans l'en-tête `x-user-id`. Le core-service fait confiance à cet en-tête **uniquement** parce qu'il n'est pas exposé publiquement.
-- Repos liés : [`api-gateway`](https://github.com/Cortex-VibeCodingArena2/api-gateway), [`authentication-service`](https://github.com/Cortex-VibeCodingArena2/authentication-service), `ingestion-service` (à créer).
+- Le core-service est **privé** : seuls la gateway et l'integration-service l'appellent.
+- La gateway vérifie le JWT et transmet l'identité dans l'en-tête `x-user-id`. Le core fait confiance à cet en-tête **uniquement** parce qu'il n'est pas exposé publiquement.
+- Repos liés : [`api-gateway`](https://github.com/Cortex-VibeCodingArena2/api-gateway), [`authentication-service`](https://github.com/Cortex-VibeCodingArena2/authentication-service), [`integration-service`](https://github.com/Cortex-VibeCodingArena2/integration-service).
 
-### Qui fait quoi
+### Deux sources, un seul format
 
-| Service | Responsabilité |
-|---|---|
-| `authentication-service` | Connexion Google, stockage des tokens OAuth, fournit un access token Google à l'ingestion (route interne) |
-| `ingestion-service` | Appelle Google (puis Microsoft), suit les changements, **normalise** les données et les pousse au core |
-| `core-service` | Découpe, vectorise et indexe ; vide le cache ; fait tourner l'agent et ses skills |
+| Source | Exemples | Visibilité |
+|---|---|---|
+| Google Workspace | Mails, Google Docs, fichiers Drive, événements d'agenda | `private`, `restricted` ou `domain` selon le partage |
+| Textes juridiques | Articles du RGPD, de l'AI Act, du Code du travail, fiches CNIL (un événement par article) | `public` |
+
+Le format d'entrée est le `CanonicalEvent` défini dans [`integration-service/src/canonical.ts`](https://github.com/Cortex-VibeCodingArena2/integration-service). Le contrat d'envoi est dans [`integration-service/docs/CORE_INGEST.md`](https://github.com/Cortex-VibeCodingArena2/integration-service).
 
 ---
 
-## Principes de conception
+## Qui fait quoi dans ce repo
 
-### 1. Un seul agent, des skills
+Deux personnes travaillent en parallèle. Elles se rejoignent par **deux fonctions** seulement :
 
-Pas de système multi-agents. **Un agent unique** dispose d'un petit nombre d'outils et charge ses **skills** à la demande. Chaque skill a :
+| Partie | Dossiers | Fournit à l'autre |
+|---|---|---|
+| **RAG** | `src/ingest/`, `src/rag/`, `src/db/` | `searchKnowledge()` |
+| **Agent** | `src/agent/`, `src/skills/`, `src/cache/` | `onDocumentsChanged()` |
 
-- une **description d'une ligne**, toujours présente dans le contexte, pour que l'agent sache qu'elle existe ;
+```ts
+// src/rag/search.ts : fourni par le RAG, appelé par l'agent (outil search_knowledge)
+export function searchKnowledge(input: {
+  query: string;
+  user: { id: string; email: string; domain: string };
+  k?: number;                                       // 8 par défaut
+  filters?: { connector?: string; contentType?: string[]; law?: string };
+}): Promise<Passage[]>;
+
+export type Passage = {
+  documentKey: string;    // `${connector}:${source_tool}:${source_id}`
+  title: string | null;
+  url: string | null;
+  excerpt: string;        // le chunk trouvé
+  score: number;
+  contentType: string;
+  author: string | null;
+  timestamp: string;
+  metadata: Record<string, unknown>; // article, law, etc.
+};
+
+// src/cache/answers.ts : fourni par l'agent, appelé par le RAG après chaque ingestion
+export function onDocumentsChanged(documentKeys: string[]): Promise<void>;
+```
+
+Tant que l'autre partie n'est pas prête, chacun utilise une version factice de ces deux fonctions.
+
+---
+
+## Le RAG
+
+### 1. Réception (`POST /internal/ingest`)
+
+Corps : `{ events: CanonicalEvent[], deleted: [...] }` (voir `CORE_INGEST.md`).
+
+Pour chaque événement :
+
+1. Valider avec le schéma Zod du `CanonicalEvent`. Recopier le schéma de l'integration-service dans `src/ingest/contract.ts`, en ajoutant `'regulation'` à `content_type`.
+2. Calculer la clé `documentKey = connector:source_tool:source_id` et un **hash du contenu**.
+3. **Même hash qu'en base** : mettre à jour seulement les permissions et les métadonnées, sans recalculer les embeddings (c'est là qu'on économise).
+4. **Nouveau ou modifié** : redécouper, revectoriser, remplacer les anciens chunks.
+5. **Supprimé** : supprimer le document et ses chunks.
+6. À la fin du lot : `onDocumentsChanged(clés modifiées ou supprimées)`.
+
+Les événements Google ont un `event_id` par utilisateur : le même Google Doc vu par deux personnes arrive deux fois. On indexe **une seule fois** par `documentKey`, et on fusionne les permissions (union des `read_emails` et `read_users`).
+
+### 2. Découpage selon le type de contenu
+
+| `content_type` | Découpage |
+|---|---|
+| `regulation` | **Un chunk par article**, déjà découpé par l'ingestion. Ne pas redécouper sauf article très long, et garder `law` et `article` en métadonnées pour citer « Article 33 du RGPD ». |
+| `doc` | Par titres et paragraphes, environ 500 à 800 tokens, avec un chevauchement d'environ 15 %. Préfixer chaque chunk du titre du document. |
+| `message` | Un chunk par mail (le sujet en préfixe). Découper seulement s'il est long. |
+| `event`, `file`, `ticket` | Un seul chunk : titre, contenu et métadonnées utiles. |
+
+### 3. Stockage (PostgreSQL + pgvector)
+
+```
+documents  (document_key PK, connector, source_tool, source_id, title, url, content_type,
+            author_email, timestamp, content_hash, visibility, read_emails text[],
+            read_users text[], metadata jsonb, updated_at)
+chunks     (id PK, document_key FK → documents ON DELETE CASCADE, position, text,
+            embedding vector(N), tsv tsvector)
+```
+
+- `N` dépend du modèle d'embeddings (`EMBEDDING_MODEL`). Le changer impose de tout réindexer.
+- Index HNSW sur `embedding`, index GIN sur `tsv` (configuration `french`).
+
+### 4. Recherche hybride, filtrée par droits
+
+- **Vectorielle** (sens) **+ plein texte** (mots exacts). Le plein texte est indispensable pour les références juridiques : une recherche purement vectorielle trouve mal « article 17 » ou « L1222-9 ».
+- Fusion des deux classements (Reciprocal Rank Fusion), puis on garde les `k` meilleurs.
+- Le **filtre de droits s'applique dans la requête SQL, avant le classement**. On ne filtre jamais après coup :
+
+```sql
+WHERE d.visibility = 'public'
+   OR (d.visibility = 'domain' AND split_part(d.author_email, '@', 2) = :user_domain)
+   OR :user_email = ANY (d.read_emails)
+   OR :user_id    = ANY (d.read_users)
+```
+
+Un utilisateur ne reçoit donc jamais un extrait d'un document qu'il ne pourrait pas ouvrir dans Google Drive.
+
+### 5. Citations
+
+Chaque `Passage` porte `title`, `url` et ses métadonnées. L'agent cite ses sources à chaque réponse, et le frontend les affiche en liens cliquables.
+
+---
+
+## L'agent
+
+### Un seul agent, des skills
+
+Pas de système multi-agents. **Un agent unique** dispose de quelques outils (`search_knowledge`, `load_skill`, ...) et charge ses **skills** à la demande. Chaque skill a :
+
+- une **description d'une ligne**, toujours présente dans le contexte ;
 - un **contenu complet** (instructions, exemples, format de sortie), chargé seulement quand l'agent décide de l'utiliser.
 
-Le prompt reste court, l'agent ne confond pas ses outils, et ajouter une capacité revient à ajouter un fichier.
-
-| Skill | Rôle | Ancien « agent » du schéma |
+| Skill | Rôle | Scénario de démo (mock Helios Robotics) |
 |---|---|---|
-| `onboarding` | Répond aux questions d'un nouvel arrivant avec sources citées, génère un plan d'intégration selon le poste | RAG / connaissance partagée |
-| `doc-drift` | Détecte les docs obsolètes ou contradictoires (« la doc dit X, le code fait Y ») | Wiki qui s'écrit tout seul |
-| `bus-factor` | Repère les savoirs détenus par une seule personne, prépare l'interview de transfert, simulateur de départ | Bus Factor Radar |
-| `tresorier` | Coût des requêtes, consommation de tokens, économies réalisées grâce au cache | Agent trésorier |
-| `planification` | Détecte les tâches en double, suit la charge des équipes | Gestion de planification |
-| `support-relay` | Remonte au dev et au produit un problème récurrent vu par le support | Agents spécialisés partagés |
+| `onboarding` | Répond aux questions d'un nouvel arrivant avec sources, génère un plan d'intégration selon le poste | « Qui décide du budget ? », « Comment on déploie ? » |
+| `doc-drift` | Détecte les documents obsolètes ou contradictoires | Contradiction de budget |
+| `bus-factor` | Repère les savoirs détenus par une seule personne, prépare l'interview de transfert, simulateur de départ | Module de paiement (Hugo) |
+| `conformite` | Croise les process internes et les textes juridiques | Incident RGPD, durée de conservation des CV |
+| `tresorier` | Coûts, consommation de tokens, économies du cache, dérives | Dérive de trésorerie |
+| `planification` | Détecte les tâches en double, suit la charge | Tâches en double |
 
-### 2. Un contexte construit, pas empilé
+Les signaux de `bus-factor` et `doc-drift` se calculent à partir des documents indexés : `author_email`, `metadata.last_modified_by`, `metadata.owners`, `timestamp`.
 
-Ordre du contexte envoyé au modèle, **du plus stable au plus variable**, pour que le cache de prompt fonctionne :
+### Un contexte rangé du plus stable au plus variable
+
+C'est cet ordre qui permet au cache de prompt de fonctionner :
 
 1. Instructions système de l'agent (fixes)
 2. Index des skills (descriptions d'une ligne)
 3. Skills chargées pour cette conversation
-4. Profil de l'utilisateur (poste, équipe, droits)
-5. Extraits RAG pour la question courante
+4. Profil de l'utilisateur (poste, équipe)
+5. Passages du RAG pour la question courante
 6. Historique de conversation (résumé au-delà d'un seuil)
 7. Message de l'utilisateur
 
-### 3. Un RAG qui cite et qui respecte les droits
-
-- Les documents sont découpés en morceaux (chunks), vectorisés et stockés dans **pgvector**, avec leurs métadonnées : source, URL, auteurs, date de modification, **ACL**.
-- L'agent appelle l'outil `search_knowledge`. Le filtrage par ACL se fait **dans la requête SQL**, avant le classement : un utilisateur ne reçoit jamais un extrait d'un document qu'il ne pourrait pas ouvrir lui-même dans Google Drive.
-- Chaque réponse renvoie ses **sources** (titre, URL, extrait) pour affichage dans le frontend.
-
-### 4. Un cache à deux niveaux
+### Un cache à deux niveaux
 
 | Niveau | Quoi | Invalidation |
 |---|---|---|
-| **Prompt cache** | Préfixe stable du contexte (points 1 à 3 ci-dessus), mis en cache côté fournisseur LLM | Automatique (expiration du fournisseur) |
-| **Cache de réponses** | Réponse finale pour une question proche déjà posée, avec les mêmes droits | **À chaque ré-indexation** d'un document cité par la réponse |
+| **Prompt cache** | Préfixe stable du contexte (points 1 à 3), mis en cache côté fournisseur LLM | Automatique (expiration chez le fournisseur) |
+| **Cache de réponses** | Réponse finale pour une question proche déjà posée, avec les mêmes droits | `onDocumentsChanged()` : à chaque modification ou suppression d'un document cité |
 
 Le skill `tresorier` lit les compteurs du cache pour afficher les tokens et l'argent économisés.
-
-### 5. L'observation du travail : contrat avec l'ingestion-service
-
-L'ingestion-service suit les changements côté Google (Drive `changes.list`, Gmail `history.list`, toutes les 30 à 60 s) et envoie le résultat au core par **`POST /internal/ingest`**. Il n'écrit jamais directement dans la base du core : chaque service garde son schéma.
-
-Format envoyé (à valider avec l'équipe ingestion) :
-
-```ts
-type IngestBatch = {
-  docs: Doc[];
-  deleted: { source: Source; externalId: string }[]; // fichiers supprimés côté Google
-  events: WorkEvent[];
-};
-
-type Source = 'gdrive' | 'gmail' | 'gcalendar' | 'seed'; // 'ms-*' plus tard
-
-type Doc = {
-  source: Source;
-  externalId: string;     // id Google du fichier / message
-  title: string;
-  text: string;           // contenu en texte brut (Google Docs exportés en text/plain)
-  url: string;            // lien pour ouvrir l'original (affiché comme source)
-  authors: string[];      // emails
-  modifiedAt: string;     // ISO 8601
-  acl: string[];          // emails ou domaines autorisés à lire le document
-};
-
-type WorkEvent = {
-  who: string;            // email
-  action: 'created' | 'edited' | 'commented' | 'sent' | 'replied';
-  source: Source;
-  externalId: string;
-  at: string;             // ISO 8601
-};
-```
-
-Règles :
-
-- **Upsert idempotent** sur `(source, externalId)` : renvoyer le même document ne crée pas de doublon.
-- **Suppressions** : un document listé dans `deleted` disparaît du RAG.
-- **ACL obligatoires** à chaque envoi, sinon le filtrage par droits ne fonctionne plus.
-- À chaque document modifié ou supprimé, le core **ré-indexe** et **vide les réponses en cache** qui le citaient.
-- Les `WorkEvent` alimentent les skills `bus-factor` et `doc-drift`.
-
-**Développer sans Google** : le script `npm run seed` envoie une fausse entreprise (source `seed`) par la même route. Le core ne fait aucune différence.
 
 ---
 
@@ -137,9 +183,9 @@ Règles :
 
 Alignée sur les autres services :
 
-- **Node.js 22**, TypeScript, ESM
+- **Node.js 22**, TypeScript strict, ESM (`module: NodeNext`)
 - **Hono** + `@hono/node-server`
-- **Zod** pour la validation (env et entrées)
+- **Zod** pour la validation (variables d'environnement et entrées)
 - **Drizzle ORM** + **PostgreSQL** avec l'extension **pgvector**
 - Fournisseur LLM et modèle d'embeddings configurables par variables d'environnement
 
@@ -152,28 +198,26 @@ src/
 ├─ index.ts               # démarrage du serveur
 ├─ app.ts                 # routes Hono
 ├─ env.ts                 # variables d'environnement (Zod)
-├─ agent/
-│  ├─ loop.ts             # boucle de l'agent (appel LLM, outils, streaming)
-│  ├─ context.ts          # assemblage du contexte (ordre stable → variable)
+├─ ingest/                # RAG
+│  ├─ contract.ts         # schéma CanonicalEvent + IngestBatch
+│  └─ handler.ts          # upsert, hash, suppressions, appel à onDocumentsChanged
+├─ rag/                   # RAG
+│  ├─ chunk.ts            # découpage selon content_type
+│  ├─ embed.ts            # appel au modèle d'embeddings, par lots
+│  └─ search.ts           # searchKnowledge : hybride + filtre de droits
+├─ agent/                 # Agent
+│  ├─ loop.ts             # boucle (appel LLM, outils, streaming)
+│  ├─ context.ts          # assemblage du contexte
 │  └─ tools.ts            # search_knowledge, load_skill, ...
-├─ skills/
+├─ skills/                # Agent
 │  ├─ index.ts            # registre : nom + description d'une ligne
 │  └─ <nom>/SKILL.md      # contenu complet, chargé à la demande
-├─ rag/
-│  ├─ chunk.ts
-│  ├─ embed.ts
-│  └─ search.ts           # recherche vectorielle filtrée par ACL
-├─ cache/
+├─ cache/                 # Agent
 │  ├─ prompt.ts           # marqueurs de cache sur le préfixe stable
-│  └─ answers.ts          # cache de réponses + invalidation
-├─ ingest/
-│  ├─ contract.ts         # schémas Zod : IngestBatch, Doc, WorkEvent
-│  └─ handler.ts          # upsert, suppressions, ré-indexation, invalidation du cache
+│  └─ answers.ts          # cache de réponses + onDocumentsChanged
 └─ db/
    ├─ schema.ts
    └─ migrate.ts
-seed/
-└─ acme/                  # fausse entreprise pour développer sans Google
 ```
 
 ---
@@ -186,18 +230,17 @@ seed/
 |---|---|---|
 | `GET` | `/healthz` | Vivacité |
 | `GET` | `/readyz` | Disponibilité (teste PostgreSQL) |
-| `POST` | `/chat` | Envoie un message à l'agent, réponse en streaming (SSE) avec sources |
-| `GET` | `/insights/doc-drift` | Alertes de docs obsolètes ou contradictoires |
+| `POST` | `/chat` | Envoie un message à l'agent ; réponse en streaming (SSE) avec sources |
+| `GET` | `/insights/doc-drift` | Alertes de documents obsolètes ou contradictoires |
 | `GET` | `/insights/bus-factor` | Sujets à risque (savoir concentré sur une personne) |
+| `GET` | `/insights/compliance` | Écarts entre process internes et textes juridiques |
 | `GET` | `/insights/costs` | Tokens consommés et économies du cache |
 
-**Routes internes**, appelées par l'ingestion-service avec l'en-tête `x-internal-token` :
+**Route interne**, appelée par l'integration-service avec l'en-tête `x-internal-token` :
 
 | Méthode | Route | Rôle |
 |---|---|---|
-| `POST` | `/internal/ingest` | Reçoit un `IngestBatch` (voir le contrat plus haut) |
-
-Le bouton « Synchroniser maintenant » de la démo appelle l'ingestion-service, pas le core.
+| `POST` | `/internal/ingest` | Reçoit un lot d'événements (contrat : `integration-service/docs/CORE_INGEST.md`) |
 
 ---
 
@@ -205,16 +248,22 @@ Le bouton « Synchroniser maintenant » de la démo appelle l'ingestion-service,
 
 | Variable | Description |
 |---|---|
-| `PORT` | Port d'écoute, `3002` par défaut |
+| `PORT` | Port d'écoute, `3003` par défaut |
 | `DATABASE_URL` | PostgreSQL avec pgvector |
 | `LLM_API_KEY` | Clé du fournisseur LLM |
 | `LLM_MODEL` | Modèle utilisé par l'agent |
-| `EMBEDDING_MODEL` | Modèle d'embeddings pour le RAG |
-| `INTERNAL_TOKEN` | Secret partagé avec l'ingestion-service pour `/internal/*` |
+| `EMBEDDING_API_KEY` | Clé du fournisseur d'embeddings (peut être la même) |
+| `EMBEDDING_MODEL` | Modèle d'embeddings ; fixe la dimension `N` des vecteurs |
+| `INTERNAL_TOKEN` | Secret partagé avec l'integration-service pour `/internal/*` |
 
 Les secrets vont dans un fichier `.env` local, jamais commité. Un `.env.example` sans valeurs sera fourni.
 
-> **Point ouvert (côté ingestion et auth)** : les refresh tokens Google sont stockés par l'`authentication-service` (table `account`), et la route `/api/auth/get-access-token` y est désactivée. L'ingestion-service aura besoin d'une **route interne** de l'authentication-service pour obtenir un access token Google valide pour un utilisateur.
+---
+
+## Points ouverts
+
+- **Email de l'utilisateur** : le filtre de droits a besoin de l'email et du domaine de l'utilisateur, mais la gateway ne transmet que `x-user-id` (le JWT ne contient que `sub`). Options : ajouter l'email dans le JWT et un en-tête `x-user-email` côté gateway, ou demander l'email à l'authentication-service.
+- **Validation de `canonical.ts`** : l'ajout de `'regulation'` et la suppression de la troncature pour `doc` et `regulation` sont à valider avec le responsable de l'integration-service.
 
 ---
 
@@ -226,6 +275,7 @@ Les secrets vont dans un fichier `.env` local, jamais commité. Un `.env.example
 npm ci
 cp .env.example .env   # puis remplir les valeurs
 npm run db:migrate
-npm run seed           # charge la fausse entreprise, sans Google
 npm run dev
 ```
+
+Pour avoir des données sans Google : lancer l'integration-service en mode mock (`GOOGLE_MODE=mock`, `STORE=memory`), se connecter, lancer une synchro, puis `npm run ingest:legal:snapshot` côté integration-service.
