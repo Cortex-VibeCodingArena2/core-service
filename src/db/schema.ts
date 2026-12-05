@@ -48,9 +48,11 @@ export const chunks = pgTable('chunks', {
 
 export const processes = pgTable('processes', {
   id: text('id').primaryKey(),
+  parentId: text('parent_id'),
   title: text('title').notNull(),
   department: text('department').notNull(),
   summary: text('summary').notNull(),
+  trigger: text('trigger'),
   owner: text('owner').notNull(),
   status: text('status').notNull(),
   sourceKind: text('source_kind').notNull(),
@@ -61,7 +63,9 @@ export const processes = pgTable('processes', {
   validatedAt: text('validated_at'),
   validatedBy: text('validated_by'),
   updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
-});
+}, (t) => [
+  index('processes_parent_id_idx').on(t.parentId),
+]);
 
 export const alerts = pgTable('alerts', {
   id: text('id').primaryKey(),
@@ -78,6 +82,8 @@ export const alerts = pgTable('alerts', {
   legalReference: text('legal_reference'),
   rawExcerpt: text('raw_excerpt').notNull(),
   targetRoles: text('target_roles').array().notNull().default(sql`'{}'::text[]`),
+  recipients: text('recipients').array().notNull().default(sql`'{}'::text[]`),
+  readBy: text('read_by').array().notNull().default(sql`'{}'::text[]`),
   aiSummary: jsonb('ai_summary').$type<{
     summary: string;
     impact: string;
@@ -89,4 +95,14 @@ export const alerts = pgTable('alerts', {
 }, (t) => [
   index('alerts_kind_idx').on(t.kind),
   index('alerts_status_idx').on(t.status),
+  index('alerts_recipients_idx').using('gin', t.recipients),
 ]);
+
+export const orgMembers = pgTable('org_members', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  email: text('email').notNull(),
+  role: text('role').notNull(),
+  department: text('department').notNull(),
+  managerId: text('manager_id'),
+});

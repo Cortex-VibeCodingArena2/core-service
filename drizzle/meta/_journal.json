@@ -22,6 +22,27 @@
       "when": 1796504400000,
       "tag": "0002_processes_alerts",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796506800000,
+      "tag": "0003_org_and_recipients",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796510400000,
+      "tag": "0004_process_hierarchy",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796514000000,
+      "tag": "0005_process_trigger",
+      "breakpoints": true
     }
   ]
 }

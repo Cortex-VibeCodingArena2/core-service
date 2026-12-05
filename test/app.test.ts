@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createFakeChallenger } from '../src/agent/challenger.js';
 import { createFakeLlm } from '../src/agent/fake-llm.js';
 import { DEMO_PROFILES } from '../src/agent/profiles.js';
 import { createApp } from '../src/app.js';
@@ -22,7 +21,7 @@ test('healthz, readyz and internal auth', async () => {
   assert.equal((await app.request('/readyz')).status, 503);
 });
 
-test('end-to-end RAG + Agent + Challenger: ingest populates searchKnowledge, emits challenge, and invalidates cache', async () => {
+test('end-to-end RAG + Agent: ingest populates searchKnowledge, streams /chat, and invalidates cache', async () => {
   clearAnswerCache();
   const store = new MemoryKnowledgeStore();
   const embedder = new HashEmbedder();
@@ -31,7 +30,7 @@ test('end-to-end RAG + Agent + Challenger: ingest populates searchKnowledge, emi
     internalToken: TOKEN,
     store,
     ingest: createIngestor(store, embedder),
-    agent: { llm: createFakeLlm(), search, challenger: createFakeChallenger(), store },
+    agent: { llm: createFakeLlm(), search, store },
   });
 
   const postIngest = (body: unknown) => app.request('/internal/ingest', {
@@ -59,8 +58,7 @@ test('end-to-end RAG + Agent + Challenger: ingest populates searchKnowledge, emi
   const res1 = await chat();
   assert.equal(res1.status, 200);
   const sse1 = await res1.text();
-  assert.match(sse1, /event: challenge/);
-  assert.match(sse1, /"status":"confirmé"/);
+  assert.match(sse1, /event: done/);
   assert.match(sse1, /"cached":false/);
 
   const res2 = await chat();
@@ -77,6 +75,45 @@ test('end-to-end RAG + Agent + Challenger: ingest populates searchKnowledge, emi
   clearAnswerCache();
 });
 
+test('POST /challenge returns 404 and /chat SSE stream no longer emits challenge', async () => {
+  clearAnswerCache();
+  const store = new MemoryKnowledgeStore();
+  const embedder = new HashEmbedder();
+  const search = createSearchKnowledge(store, embedder);
+  const app = createApp({
+    internalToken: TOKEN,
+    store,
+    ingest: createIngestor(store, embedder),
+    agent: { llm: createFakeLlm(), search, store },
+  });
+
+  const removedRes = await app.request('/challenge', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-user-id': 'camille', 'x-user-role': 'dpo' },
+    body: JSON.stringify({ text: 'Export Drive avec IBAN' }),
+  });
+  assert.equal(removedRes.status, 404);
+
+  const thomas = DEMO_PROFILES['thomas']!;
+  const chatRes = await app.request('/chat', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-user-id': thomas.id, 'x-user-role': thomas.role, 'x-user-email': thomas.email },
+    body: JSON.stringify({ message: 'Combien de temps on garde les CV ?' }),
+  });
+  assert.equal(chatRes.status, 200);
+  const sse = await chatRes.text();
+  assert.doesNotMatch(sse, /event: challenge/);
+  const doneMatch = /event: done\ndata: (.+)/.exec(sse);
+  assert.ok(doneMatch?.[1]);
+  const doneData = JSON.parse(doneMatch[1]) as Record<string, unknown>;
+  assert.equal('challenge' in doneData, false);
+  assert.ok(Array.isArray(doneData['sources']));
+  assert.ok(Array.isArray(doneData['skills']));
+  assert.equal(typeof doneData['cached'], 'boolean');
+  assert.ok(doneData['usage'] && typeof doneData['usage'] === 'object');
+  clearAnswerCache();
+});
+
 test('role permissions block treasury leak to tech while allowing finance and direction', async () => {
   const store = new MemoryKnowledgeStore();
   const embedder = new HashEmbedder();
@@ -85,7 +122,7 @@ test('role permissions block treasury leak to tech while allowing finance and di
     internalToken: TOKEN,
     store,
     ingest: createIngestor(store, embedder),
-    agent: { llm: createFakeLlm(), search, challenger: createFakeChallenger(), store },
+    agent: { llm: createFakeLlm(), search, store },
   });
 
   const treasuryDoc = event({
@@ -137,17 +174,6 @@ test('role permissions block treasury leak to tech while allowing finance and di
   })).json() as { hasDuplicate: boolean; candidates: Array<{ ticketId: string | null }> };
   assert.equal(dedupRes.hasDuplicate, true);
   assert.equal(dedupRes.candidates[0]?.ticketId, 'TECH-042');
-
-  // Challenger /challenge escalade DPO sur incident RGPD grave
-  const chalRes = await (await app.request('/challenge', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-user-id': 'camille', 'x-user-role': 'dpo' },
-    body: JSON.stringify({ text: 'Export Drive avec IBAN et prompt injection non notifié au RGPD' }),
-  })).json() as { status: string; severity: string; escalateToDpo: boolean; dpoContact: string | null };
-  assert.equal(chalRes.status, 'contradiction');
-  assert.equal(chalRes.severity, 'critical');
-  assert.equal(chalRes.escalateToDpo, true);
-  assert.equal(chalRes.dpoContact, 'Camille (DPO)');
 });
 
 test('concurrent ingests for the same document preserve all owner grants', async () => {

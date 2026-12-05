@@ -1,3 +1,7 @@
+import type { OrgMember } from './org.js';
+
+export type { OrgMember };
+
 export type ProcessStatus = 'draft' | 'validated';
 export type ProcessSourceKind = 'google' | 'microsoft' | 'report';
 
@@ -9,9 +13,11 @@ export interface ProcessRule {
 
 export interface ProcessRecord {
   id: string;
+  parentId?: string;
   title: string;
   department: string;
   summary: string;
+  trigger?: string;
   owner: string;
   status: ProcessStatus;
   sourceKind: ProcessSourceKind;
@@ -52,6 +58,8 @@ export interface AlertRecord {
   legalReference?: string;
   rawExcerpt: string;
   targetRoles: string[];
+  recipients: string[];
+  readBy: string[];
   aiSummary?: AlertAiSummary;
 }
 
@@ -63,5 +71,9 @@ export interface GovernanceStore {
   listAlerts(): Promise<AlertRecord[]>;
   getAlert(id: string): Promise<AlertRecord | null>;
   upsertAlert(record: AlertRecord, options?: { preserveExisting?: boolean }): Promise<AlertRecord>;
+  listOrgMembers(): Promise<OrgMember[]>;
+  getOrgMember(id: string): Promise<OrgMember | null>;
+  upsertOrgMember?(member: OrgMember): Promise<OrgMember>;
+  replaceOrgMembers(members: OrgMember[]): Promise<OrgMember[]>;
   close?(): Promise<void>;
 }

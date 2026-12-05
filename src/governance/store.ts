@@ -1,15 +1,60 @@
-import { desc, eq } from 'drizzle-orm';
+import { asc, desc, eq } from 'drizzle-orm';
 import { createDb } from '../db/index.js';
-import { alerts, processes } from '../db/schema.js';
-import type { AlertRecord, GovernanceStore, ProcessRecord } from './types.js';
+import { alerts, orgMembers, processes } from '../db/schema.js';
+import { SEED_ORG_MEMBERS } from './org.js';
+import type { AlertRecord, GovernanceStore, OrgMember, ProcessRecord } from './types.js';
+
+export const SEED_ROOT_PROCESS_ID = 'proc-company-00';
 
 export const SEED_PROCESSES: ProcessRecord[] = [
   {
+    id: SEED_ROOT_PROCESS_ID,
+    title: "Règles communes de l'entreprise",
+    department: 'Direction',
+    summary:
+      'Socle de gouvernance fixé par la Direction et applicable à l’ensemble des services. Chaque département décline ces règles communes dans ses propres processus opérationnels.',
+    trigger:
+      'À chaque engagement financier significatif, traitement de données personnelles ou opération critique dans l’entreprise',
+    owner: 'Alexandre Moreau',
+    status: 'validated',
+    sourceKind: 'google',
+    sourceLabel: 'Google Drive · Charte_Gouvernance_Entreprise_2026.pdf',
+    steps: [
+      'Diffusion des règles communes de la Direction auprès de chaque responsable de service.',
+      'Déclinaison obligatoire dans les processus opérationnels propres à chaque département.',
+      'Revue annuelle de conformité et mise à jour validée en comité de direction.',
+    ],
+    rules: [
+      {
+        id: 'r-corp-1',
+        text: 'Tout engagement financier ou paiement significatif exige une validation à deux niveaux.',
+        severity: 'critical',
+      },
+      {
+        id: 'r-corp-2',
+        text: 'Les données personnelles doivent être protégées, minimisées et conservées dans le strict respect des durées légales (RGPD).',
+        severity: 'critical',
+      },
+      {
+        id: 'r-corp-3',
+        text: 'Les opérations critiques doivent être documentées et partagées pour éviter tout point de défaillance unique.',
+        severity: 'warning',
+      },
+    ],
+    targetRoles: [],
+    updatedAt: '2026-11-01T09:00:00.000Z',
+    validatedAt: '1 nov. 2026',
+    validatedBy: 'Alexandre Moreau',
+  },
+  {
     id: 'proc-billing-01',
+    parentId: SEED_ROOT_PROCESS_ID,
     title: 'Validation des factures & achats fournisseurs',
     department: 'Finance',
     summary:
       'Encadre toute dépense fournisseur supérieure à 2 500 € avant engagement ou règlement, afin d’éviter les engagements non budgétés et les doublons.',
+    trigger:
+      'Lors de la réception d’un devis ou d’une facture fournisseur supérieure à 2 500 € HT, ou d’une demande de changement de RIB',
     owner: 'Alexandre Moreau',
     status: 'validated',
     sourceKind: 'google',
@@ -39,10 +84,13 @@ export const SEED_PROCESSES: ProcessRecord[] = [
   },
   {
     id: 'proc-sepa-02',
+    parentId: SEED_ROOT_PROCESS_ID,
     title: 'Déploiement & continuité de la passerelle SEPA',
     department: 'Ingénierie',
     summary:
       'Garantit la traçabilité des mises en production sur la facturation récurrente et impose une documentation partagée pour éviter tout point de défaillance unique.',
+    trigger:
+      'Avant toute mise en production ou modification de la passerelle SEPA et du moteur de facturation récurrente',
     owner: 'Camille Petit',
     status: 'validated',
     sourceKind: 'report',
@@ -71,10 +119,13 @@ export const SEED_PROCESSES: ProcessRecord[] = [
   },
   {
     id: 'proc-rgpd-03',
+    parentId: SEED_ROOT_PROCESS_ID,
     title: 'Partage de fichiers contenant des données clients',
     department: 'Conformité & RGPD',
     summary:
       'Définit les règles d’anonymisation et de durée de conservation avant tout dépôt sur Drive/SharePoint ou envoi par e-mail.',
+    trigger:
+      'Avant tout export, dépôt sur Drive/SharePoint ou envoi par e-mail d’un fichier contenant des données clients ou personnelles',
     owner: 'Camille Petit',
     status: 'draft',
     sourceKind: 'microsoft',
@@ -117,6 +168,8 @@ export const SEED_ALERTS: AlertRecord[] = [
     rawExcerpt:
       '« Bonjour, je confirme l’accord pour le renouvellement annuel à 4 800 € HT, vous pouvez lancer la facturation dès cette semaine. » — envoyé sans copie ni validation écrite de la Direction.',
     targetRoles: ['direction', 'finance'],
+    recipients: [],
+    readBy: [],
   },
   {
     id: 'alert-legal-02',
@@ -132,6 +185,8 @@ export const SEED_ALERTS: AlertRecord[] = [
     rawExcerpt:
       'Fichier CSV contenant 142 numéros de téléphone personnels et adresses e-mail nominatives déposé dans un dossier accessible à toute l’organisation. Exclu automatiquement de la base vectorielle.',
     targetRoles: ['direction', 'hr_dpo'],
+    recipients: [],
+    readBy: [],
   },
   {
     id: 'alert-know-03',
@@ -149,17 +204,21 @@ export const SEED_ALERTS: AlertRecord[] = [
     rawExcerpt:
       'Sur les 6 derniers mois, 16 des 17 documents et procédures liés au moteur de facturation récurrente et à la passerelle SEPA ont pour auteur unique Marc Lefèvre, sans binôme identifié.',
     targetRoles: ['direction', 'tech', 'hr_dpo'],
+    recipients: [],
+    readBy: [],
   },
 ];
 
 export class MemoryGovernanceStore implements GovernanceStore {
   private readonly processMap = new Map<string, ProcessRecord>();
   private readonly alertMap = new Map<string, AlertRecord>();
+  private readonly orgMap = new Map<string, OrgMember>();
 
   constructor(seed = true) {
     if (seed) {
       for (const proc of SEED_PROCESSES) this.processMap.set(proc.id, structuredClone(proc));
       for (const alert of SEED_ALERTS) this.alertMap.set(alert.id, structuredClone(alert));
+      for (const member of SEED_ORG_MEMBERS) this.orgMap.set(member.id, structuredClone(member));
     }
   }
 
@@ -195,6 +254,28 @@ export class MemoryGovernanceStore implements GovernanceStore {
     return record;
   }
 
+  async listOrgMembers(): Promise<OrgMember[]> {
+    return [...this.orgMap.values()].map((m) => structuredClone(m));
+  }
+
+  async getOrgMember(id: string): Promise<OrgMember | null> {
+    const member = this.orgMap.get(id);
+    return member ? structuredClone(member) : null;
+  }
+
+  async upsertOrgMember(member: OrgMember): Promise<OrgMember> {
+    this.orgMap.set(member.id, structuredClone(member));
+    return member;
+  }
+
+  async replaceOrgMembers(members: OrgMember[]): Promise<OrgMember[]> {
+    this.orgMap.clear();
+    for (const member of members) {
+      this.orgMap.set(member.id, structuredClone(member));
+    }
+    return this.listOrgMembers();
+  }
+
   async close(): Promise<void> {}
 }
 
@@ -212,9 +293,11 @@ export class PostgresGovernanceStore implements GovernanceStore {
     const rows = await this.db.select().from(processes).orderBy(desc(processes.updatedAt));
     return rows.map((row) => ({
       id: row.id,
+      parentId: row.parentId ?? undefined,
       title: row.title,
       department: row.department,
       summary: row.summary,
+      trigger: row.trigger ?? undefined,
       owner: row.owner,
       status: row.status === 'validated' ? 'validated' : 'draft',
       sourceKind: row.sourceKind === 'microsoft' || row.sourceKind === 'report' ? row.sourceKind : 'google',
@@ -234,9 +317,11 @@ export class PostgresGovernanceStore implements GovernanceStore {
     if (!row) return null;
     return {
       id: row.id,
+      parentId: row.parentId ?? undefined,
       title: row.title,
       department: row.department,
       summary: row.summary,
+      trigger: row.trigger ?? undefined,
       owner: row.owner,
       status: row.status === 'validated' ? 'validated' : 'draft',
       sourceKind: row.sourceKind === 'microsoft' || row.sourceKind === 'report' ? row.sourceKind : 'google',
@@ -253,9 +338,11 @@ export class PostgresGovernanceStore implements GovernanceStore {
   async upsertProcess(record: ProcessRecord): Promise<ProcessRecord> {
     await this.db.insert(processes).values({
       id: record.id,
+      parentId: record.parentId ?? null,
       title: record.title,
       department: record.department,
       summary: record.summary,
+      trigger: record.trigger ?? null,
       owner: record.owner,
       status: record.status,
       sourceKind: record.sourceKind,
@@ -269,9 +356,11 @@ export class PostgresGovernanceStore implements GovernanceStore {
     }).onConflictDoUpdate({
       target: processes.id,
       set: {
+        parentId: record.parentId ?? null,
         title: record.title,
         department: record.department,
         summary: record.summary,
+        trigger: record.trigger ?? null,
         owner: record.owner,
         status: record.status,
         sourceKind: record.sourceKind,
@@ -313,6 +402,8 @@ export class PostgresGovernanceStore implements GovernanceStore {
       legalReference: row.legalReference ?? undefined,
       rawExcerpt: row.rawExcerpt,
       targetRoles: row.targetRoles,
+      recipients: row.recipients,
+      readBy: row.readBy,
       aiSummary: row.aiSummary ?? undefined,
     }));
   }
@@ -340,6 +431,8 @@ export class PostgresGovernanceStore implements GovernanceStore {
       legalReference: row.legalReference ?? undefined,
       rawExcerpt: row.rawExcerpt,
       targetRoles: row.targetRoles,
+      recipients: row.recipients,
+      readBy: row.readBy,
       aiSummary: row.aiSummary ?? undefined,
     };
   }
@@ -360,6 +453,8 @@ export class PostgresGovernanceStore implements GovernanceStore {
       legalReference: record.legalReference ?? null,
       rawExcerpt: record.rawExcerpt,
       targetRoles: record.targetRoles,
+      recipients: record.recipients,
+      readBy: record.readBy,
       aiSummary: record.aiSummary ?? null,
       createdAt: record.createdAt,
     });
@@ -374,12 +469,81 @@ export class PostgresGovernanceStore implements GovernanceStore {
         severity: record.severity,
         title: record.title,
         shortContext: record.shortContext,
+        relatedPerson: record.relatedPerson ?? null,
         rawExcerpt: record.rawExcerpt,
         targetRoles: record.targetRoles,
+        recipients: record.recipients,
+        readBy: record.readBy,
         aiSummary: record.aiSummary ?? null,
       },
     });
     return record;
+  }
+
+  async listOrgMembers(): Promise<OrgMember[]> {
+    const rows = await this.db.select().from(orgMembers).orderBy(asc(orgMembers.id));
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      email: row.email,
+      role: row.role,
+      department: row.department,
+      managerId: row.managerId ?? undefined,
+    }));
+  }
+
+  async getOrgMember(id: string): Promise<OrgMember | null> {
+    const rows = await this.db.select().from(orgMembers).where(eq(orgMembers.id, id)).limit(1);
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      id: row.id,
+      name: row.name,
+      email: row.email,
+      role: row.role,
+      department: row.department,
+      managerId: row.managerId ?? undefined,
+    };
+  }
+
+  async upsertOrgMember(member: OrgMember): Promise<OrgMember> {
+    await this.db.insert(orgMembers).values({
+      id: member.id,
+      name: member.name,
+      email: member.email,
+      role: member.role,
+      department: member.department,
+      managerId: member.managerId ?? null,
+    }).onConflictDoUpdate({
+      target: orgMembers.id,
+      set: {
+        name: member.name,
+        email: member.email,
+        role: member.role,
+        department: member.department,
+        managerId: member.managerId ?? null,
+      },
+    });
+    return member;
+  }
+
+  async replaceOrgMembers(members: OrgMember[]): Promise<OrgMember[]> {
+    await this.db.transaction(async (tx) => {
+      await tx.delete(orgMembers);
+      if (members.length > 0) {
+        await tx.insert(orgMembers).values(
+          members.map((member) => ({
+            id: member.id,
+            name: member.name,
+            email: member.email,
+            role: member.role,
+            department: member.department,
+            managerId: member.managerId ?? null,
+          })),
+        );
+      }
+    });
+    return this.listOrgMembers();
   }
 
   async close(): Promise<void> {
