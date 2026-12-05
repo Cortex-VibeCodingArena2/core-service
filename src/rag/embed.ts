@@ -76,14 +76,15 @@ const HASH_SYNONYMS = new Map([
  * sac de mots haché avec synonymes français courants, normalisé.
  */
 export class HashEmbedder implements Embedder {
-  readonly model = 'hash';
+  static readonly model = 'hash-sha256';
+  readonly model = HashEmbedder.model;
   constructor(readonly dim = 64) {}
 
   private vec(text: string) {
     const v = new Array<number>(this.dim).fill(0);
     for (const raw of text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').match(/[a-z0-9]{3,}/g) ?? []) {
       const word = HASH_SYNONYMS.get(raw) ?? raw;
-      const h = createHash('sha1').update(word).digest();
+      const h = createHash('sha256').update(word).digest();
       v[h.readUInt32BE(0) % this.dim]! += 1;
     }
     const n = Math.hypot(...v) || 1;

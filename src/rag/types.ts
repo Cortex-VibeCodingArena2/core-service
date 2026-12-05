@@ -72,6 +72,9 @@ export interface KnowledgeStore {
   close(): Promise<void>;
 }
 
+// Keep the persisted grant order independent of the host locale.
+export const compareGrantValues = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
+
 /** Union des droits de tous les propriétaires : c'est ce que le filtre de recherche lit. */
 export function effectiveAccess(grants: Record<string, Grant>) {
   const all = Object.values(grants);
@@ -80,9 +83,9 @@ export function effectiveAccess(grants: Record<string, Grant>) {
   const lower = (xs: string[] | undefined) => (xs ?? []).map((x) => x.trim().toLowerCase()).filter(Boolean);
   return {
     visibility,
-    readEmails: [...new Set(all.flatMap((g) => lower(g.read_emails)))].sort(),
-    readUsers: [...new Set(all.flatMap((g) => (g.read_users ?? []).filter(Boolean)))].sort(),
-    readRoles: [...new Set(all.flatMap((g) => lower(g.read_roles)))].sort(),
+    readEmails: [...new Set(all.flatMap((g) => lower(g.read_emails)))].sort(compareGrantValues),
+    readUsers: [...new Set(all.flatMap((g) => (g.read_users ?? []).filter(Boolean)))].sort(compareGrantValues),
+    readRoles: [...new Set(all.flatMap((g) => lower(g.read_roles)))].sort(compareGrantValues),
   };
 }
 

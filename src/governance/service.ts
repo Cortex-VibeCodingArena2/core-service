@@ -276,18 +276,14 @@ export async function evaluateIngestedEvents({
   for (const event of events) {
     if (event.content_type === 'regulation') continue;
     const text = `${event.title ?? ''}\n${event.content}`.toLowerCase();
+    if (!/sans\s+(?:double\s+)?validation|sans\s+revue|sans\s+accord|directement\s+en\s+prod|en\s+urgence\s+sans/.test(text)) continue;
+    const mentionsFinance = /factur|devis|bon\s+de\s+commande|fournisseur|rib|\d\s*€/.test(text);
+    const mentionsTech = /prod|d[ée]ploiement|sepa|hotfix|release/.test(text);
 
     for (const proc of validated) {
-      const mentionsValidationBypass =
-        /sans\s+(?:double\s+)?validation|sans\s+revue|sans\s+accord|directement\s+en\s+prod|en\s+urgence\s+sans/.test(text);
-      const isFinanceMatch =
-        /finance|achat|factur/.test(proc.department.toLowerCase()) &&
-        /factur|devis|bon\s+de\s+commande|fournisseur|rib|\d[\d\s]*€/.test(text);
-      const isTechMatch =
-        /ing[ée]nier|tech/.test(proc.department.toLowerCase()) &&
-        /prod|d[ée]ploiement|sepa|hotfix|release/.test(text);
-
-      if (mentionsValidationBypass && (isFinanceMatch || isTechMatch)) {
+      const department = proc.department.toLowerCase();
+      if ((mentionsFinance && /finance|achat|factur/.test(department)) ||
+          (mentionsTech && /ing[ée]nier|tech/.test(department))) {
         const alertId = `alert-drift-${proc.id}-${event.source_id}`;
         await governance.upsertAlert({
           id: alertId,

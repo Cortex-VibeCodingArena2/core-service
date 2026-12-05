@@ -13,6 +13,8 @@ npm test && npm run typecheck
 
 Sans clé ni base : `STORE=memory`, `LLM_PROVIDER=fake`, `RAG_MODE=fake`. Page de test locale : `http://localhost:3003/demo` (hors production).
 
+Après la mise à jour de l’embedder `fake`, les données déjà persistées avec le modèle `hash` doivent être resynchronisées pour apparaître avec `hash-sha256` ; les vecteurs incompatibles ne sont pas mélangés.
+
 ## Variables principales
 
 | Variable | Rôle | Défaut |

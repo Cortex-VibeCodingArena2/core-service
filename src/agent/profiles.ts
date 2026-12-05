@@ -23,19 +23,19 @@ const TEAM_BY_ROLE: Record<string, string> = {
   dpo: 'RH / Juridique',
 };
 
-const EMAIL = /^[^\s@]+@([^\s@]+\.[^\s@]+)$/;
 const ROLE = /^[a-zA-Z0-9_-]{1,64}$/;
 
 export function resolveProfile(userId: string, emailHeader?: string, roleHeader?: string): UserProfile {
   const base = DEMO_PROFILES[userId] ?? Object.values(DEMO_PROFILES).find((p) => p.email === emailHeader?.toLowerCase());
-  const email = emailHeader?.trim().toLowerCase();
-  const match = email ? EMAIL.exec(email) : null;
+  const email = emailHeader?.trim().toLowerCase() ?? '';
+  const [local, domain, extra] = email.split('@');
+  const validEmail = local && domain && extra === undefined && !/\s/.test(email) && domain.slice(1, -1).includes('.');
   const role = roleHeader && ROLE.test(roleHeader.trim()) ? roleHeader.trim().toLowerCase() : (base?.role ?? 'collaborateur');
   const team = TEAM_BY_ROLE[role] ?? base?.team ?? 'inconnue';
 
-  if (base && (!match || base.email === email)) return { ...base, id: userId, role, team };
-  if (match && email) {
-    return { id: userId, email, domain: match[1]!, name: base?.name ?? email.split('@')[0]!, role, team };
+  if (base && (!validEmail || base.email === email)) return { ...base, id: userId, role, team };
+  if (validEmail) {
+    return { id: userId, email, domain, name: base?.name ?? local, role, team };
   }
   return { id: userId, email: `${userId}@${DEMO_DOMAIN}`, domain: DEMO_DOMAIN, name: base?.name ?? userId, role, team };
 }

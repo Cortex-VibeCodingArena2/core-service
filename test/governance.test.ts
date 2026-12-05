@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createApp } from '../src/app.js';
+import { evaluateIngestedEvents } from '../src/governance/service.js';
 import { MemoryGovernanceStore } from '../src/governance/store.js';
+import { event } from './helpers.js';
 
 const TOKEN = 'x'.repeat(32);
 
@@ -49,6 +51,16 @@ test('drafts, updates, and validates a process as a manager', async () => {
   const { process } = await draftRes.json() as { process: { id: string; status: string } };
   assert.equal(process.status, 'draft');
 
+  const edit = {
+    title: 'Revue finale des contrats', department: 'Juridique',
+    steps: ['Relire le contrat'], rules: [{ id: 'check-1', text: 'Obtenir un avis juridique', severity: 'critical' }],
+  };
+  const putRes = await app.request(`/processes/${process.id}`, {
+    method: 'PUT', headers: authHeaders('alexandre', 'direction'), body: JSON.stringify(edit),
+  });
+  assert.equal(putRes.status, 200);
+  assert.equal((await putRes.json() as { process: { title: string } }).process.title, edit.title);
+
   const valRes = await app.request(`/processes/${process.id}/validate`, {
     method: 'POST',
     headers: authHeaders('alexandre', 'direction'),
@@ -57,6 +69,27 @@ test('drafts, updates, and validates a process as a manager', async () => {
   const validated = await valRes.json() as { process: { status: string; validatedBy: string } };
   assert.equal(validated.process.status, 'validated');
   assert.equal(validated.process.validatedBy, 'Alexandre');
+
+  const delRes = await app.request(`/processes/${process.id}`, {
+    method: 'DELETE', headers: authHeaders('alexandre', 'direction'),
+  });
+  assert.equal(delRes.status, 200);
+  assert.deepEqual(await delRes.json(), { deleted: true });
+});
+
+test('creates only the matching process drift when the bypass mentions an amount', async () => {
+  const { governance } = makeApp();
+  const source_id = 'ledger:row.123';
+  await evaluateIngestedEvents({
+    governance,
+    events: [
+      event({ source_id, title: 'Paiement', content: 'Montant de 25 000 € sans double validation.' }),
+      event({ source_id: 'approved', title: 'Paiement', content: 'Montant de 25 000 € avec validation.' }),
+    ],
+  });
+  const alerts = (await governance.listAlerts()).filter((alert) => alert.id.endsWith(source_id));
+  assert.deepEqual(alerts.map((alert) => alert.relatedProcessId), ['proc-billing-01']);
+  assert.ok(!(await governance.listAlerts()).some((alert) => alert.id.endsWith('approved')));
 });
 
 test('scopes /alerts strictly by role and supports AI summary + resolve', async () => {

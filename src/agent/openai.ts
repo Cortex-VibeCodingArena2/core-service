@@ -21,7 +21,7 @@ export async function callOpenAiJson({
 }: OpenAiJsonCall): Promise<unknown> {
   const timeout = AbortSignal.timeout(timeoutMs);
   const combined = signal ? AbortSignal.any([timeout, signal]) : timeout;
-  const response = await fetchImpl(`${baseUrl.replace(/\/+$/, '')}/chat/completions`, {
+  const response = await fetchImpl(`${baseUrl.replace(/([^/])\/+$/, '$1')}/chat/completions`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${apiKey}`,

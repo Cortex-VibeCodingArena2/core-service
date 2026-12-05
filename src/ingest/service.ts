@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { CHUNKER_VERSION, chunkEvent } from '../rag/chunk.js';
 import type { Embedder } from '../rag/embed.js';
-import type { Grant, KnowledgeStore, StoredDocument } from '../rag/types.js';
+import { compareGrantValues, type Grant, type KnowledgeStore, type StoredDocument } from '../rag/types.js';
 import { type CanonicalEvent, canonicalEvent, type DeletedRef, documentKey } from './contract.js';
 
 export type IngestResult = {
@@ -31,18 +31,17 @@ export function contentHash(e: CanonicalEvent, embeddingModel: string) {
 
 const grantOf = (e: CanonicalEvent): Grant => ({
   visibility: e.permissions.visibility,
-  read_emails: [...new Set(e.permissions.read_emails.map((x) => x.trim().toLowerCase()).filter(Boolean))].sort(),
-  read_users: [...new Set(e.permissions.read_users.filter(Boolean))].sort(),
-  read_roles: [...new Set(e.permissions.read_roles.map((x) => x.trim().toLowerCase()).filter(Boolean))].sort(),
+  read_emails: [...new Set(e.permissions.read_emails.map((x) => x.trim().toLowerCase()).filter(Boolean))].sort(compareGrantValues),
+  read_users: [...new Set(e.permissions.read_users.filter(Boolean))].sort(compareGrantValues),
+  read_roles: [...new Set(e.permissions.read_roles.map((x) => x.trim().toLowerCase()).filter(Boolean))].sort(compareGrantValues),
   observedAt: e.ingested_at,
 });
 
 function grantsEqual(a: Record<string, Grant>, b: Record<string, Grant>): boolean {
-  const keysA = Object.keys(a).sort();
-  const keysB = Object.keys(b).sort();
-  if (keysA.length !== keysB.length || keysA.some((k, i) => k !== keysB[i])) return false;
-  return keysA.every((k) => {
-    const ga = a[k]!;
+  const entries = Object.entries(a);
+  if (entries.length !== Object.keys(b).length) return false;
+  return entries.every(([k, ga]) => {
+    if (!Object.hasOwn(b, k)) return false;
     const gb = b[k]!;
     const ra = ga.read_roles ?? [];
     const rb = gb.read_roles ?? [];

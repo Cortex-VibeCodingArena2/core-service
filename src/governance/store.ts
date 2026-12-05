@@ -198,6 +198,32 @@ export class MemoryGovernanceStore implements GovernanceStore {
   async close(): Promise<void> {}
 }
 
+function toProcessRecord(row: typeof processes.$inferSelect): ProcessRecord {
+  return {
+    ...row,
+    status: row.status === 'validated' ? 'validated' : 'draft',
+    sourceKind: row.sourceKind === 'microsoft' || row.sourceKind === 'report' ? row.sourceKind : 'google',
+    validatedAt: row.validatedAt ?? undefined,
+    validatedBy: row.validatedBy ?? undefined,
+  };
+}
+
+function toAlertRecord(row: typeof alerts.$inferSelect): AlertRecord {
+  return {
+    ...row,
+    kind: row.kind === 'legal_risk' || row.kind === 'knowledge_concentration' ? row.kind : 'process_drift',
+    severity: row.severity === 'critical' || row.severity === 'info' ? row.severity : 'warning',
+    status: row.status === 'resolved' ? 'resolved' : 'open',
+    sourceTool: row.sourceTool === 'gmail' || row.sourceTool === 'google_drive' || row.sourceTool === 'microsoft_365'
+      ? row.sourceTool : 'internal',
+    relatedProcessId: row.relatedProcessId ?? undefined,
+    relatedProcessTitle: row.relatedProcessTitle ?? undefined,
+    relatedPerson: row.relatedPerson ?? undefined,
+    legalReference: row.legalReference ?? undefined,
+    aiSummary: row.aiSummary ?? undefined,
+  };
+}
+
 export class PostgresGovernanceStore implements GovernanceStore {
   private readonly pool;
   private readonly db;
@@ -210,79 +236,20 @@ export class PostgresGovernanceStore implements GovernanceStore {
 
   async listProcesses(): Promise<ProcessRecord[]> {
     const rows = await this.db.select().from(processes).orderBy(desc(processes.updatedAt));
-    return rows.map((row) => ({
-      id: row.id,
-      title: row.title,
-      department: row.department,
-      summary: row.summary,
-      owner: row.owner,
-      status: row.status === 'validated' ? 'validated' : 'draft',
-      sourceKind: row.sourceKind === 'microsoft' || row.sourceKind === 'report' ? row.sourceKind : 'google',
-      sourceLabel: row.sourceLabel,
-      steps: row.steps,
-      rules: row.rules,
-      targetRoles: row.targetRoles,
-      updatedAt: row.updatedAt,
-      validatedAt: row.validatedAt ?? undefined,
-      validatedBy: row.validatedBy ?? undefined,
-    }));
+    return rows.map(toProcessRecord);
   }
 
   async getProcess(id: string): Promise<ProcessRecord | null> {
-    const rows = await this.db.select().from(processes).where(eq(processes.id, id)).limit(1);
-    const row = rows[0];
-    if (!row) return null;
-    return {
-      id: row.id,
-      title: row.title,
-      department: row.department,
-      summary: row.summary,
-      owner: row.owner,
-      status: row.status === 'validated' ? 'validated' : 'draft',
-      sourceKind: row.sourceKind === 'microsoft' || row.sourceKind === 'report' ? row.sourceKind : 'google',
-      sourceLabel: row.sourceLabel,
-      steps: row.steps,
-      rules: row.rules,
-      targetRoles: row.targetRoles,
-      updatedAt: row.updatedAt,
-      validatedAt: row.validatedAt ?? undefined,
-      validatedBy: row.validatedBy ?? undefined,
-    };
+    const [row] = await this.db.select().from(processes).where(eq(processes.id, id)).limit(1);
+    return row ? toProcessRecord(row) : null;
   }
 
   async upsertProcess(record: ProcessRecord): Promise<ProcessRecord> {
-    await this.db.insert(processes).values({
-      id: record.id,
-      title: record.title,
-      department: record.department,
-      summary: record.summary,
-      owner: record.owner,
-      status: record.status,
-      sourceKind: record.sourceKind,
-      sourceLabel: record.sourceLabel,
-      steps: record.steps,
-      rules: record.rules,
-      targetRoles: record.targetRoles,
-      validatedAt: record.validatedAt ?? null,
-      validatedBy: record.validatedBy ?? null,
-      updatedAt: record.updatedAt,
-    }).onConflictDoUpdate({
+    const { id, ...fields } = record;
+    const values = { ...fields, validatedAt: record.validatedAt ?? null, validatedBy: record.validatedBy ?? null };
+    await this.db.insert(processes).values({ id, ...values }).onConflictDoUpdate({
       target: processes.id,
-      set: {
-        title: record.title,
-        department: record.department,
-        summary: record.summary,
-        owner: record.owner,
-        status: record.status,
-        sourceKind: record.sourceKind,
-        sourceLabel: record.sourceLabel,
-        steps: record.steps,
-        rules: record.rules,
-        targetRoles: record.targetRoles,
-        validatedAt: record.validatedAt ?? null,
-        validatedBy: record.validatedBy ?? null,
-        updatedAt: record.updatedAt,
-      },
+      set: values,
     });
     return record;
   }
@@ -294,54 +261,12 @@ export class PostgresGovernanceStore implements GovernanceStore {
 
   async listAlerts(): Promise<AlertRecord[]> {
     const rows = await this.db.select().from(alerts).orderBy(desc(alerts.createdAt));
-    return rows.map((row) => ({
-      id: row.id,
-      kind: row.kind === 'legal_risk' || row.kind === 'knowledge_concentration' ? row.kind : 'process_drift',
-      severity: row.severity === 'critical' || row.severity === 'info' ? row.severity : 'warning',
-      status: row.status === 'resolved' ? 'resolved' : 'open',
-      title: row.title,
-      shortContext: row.shortContext,
-      sourceLabel: row.sourceLabel,
-      sourceTool:
-        row.sourceTool === 'gmail' || row.sourceTool === 'google_drive' || row.sourceTool === 'microsoft_365'
-          ? row.sourceTool
-          : 'internal',
-      createdAt: row.createdAt,
-      relatedProcessId: row.relatedProcessId ?? undefined,
-      relatedProcessTitle: row.relatedProcessTitle ?? undefined,
-      relatedPerson: row.relatedPerson ?? undefined,
-      legalReference: row.legalReference ?? undefined,
-      rawExcerpt: row.rawExcerpt,
-      targetRoles: row.targetRoles,
-      aiSummary: row.aiSummary ?? undefined,
-    }));
+    return rows.map(toAlertRecord);
   }
 
   async getAlert(id: string): Promise<AlertRecord | null> {
-    const rows = await this.db.select().from(alerts).where(eq(alerts.id, id)).limit(1);
-    const row = rows[0];
-    if (!row) return null;
-    return {
-      id: row.id,
-      kind: row.kind === 'legal_risk' || row.kind === 'knowledge_concentration' ? row.kind : 'process_drift',
-      severity: row.severity === 'critical' || row.severity === 'info' ? row.severity : 'warning',
-      status: row.status === 'resolved' ? 'resolved' : 'open',
-      title: row.title,
-      shortContext: row.shortContext,
-      sourceLabel: row.sourceLabel,
-      sourceTool:
-        row.sourceTool === 'gmail' || row.sourceTool === 'google_drive' || row.sourceTool === 'microsoft_365'
-          ? row.sourceTool
-          : 'internal',
-      createdAt: row.createdAt,
-      relatedProcessId: row.relatedProcessId ?? undefined,
-      relatedProcessTitle: row.relatedProcessTitle ?? undefined,
-      relatedPerson: row.relatedPerson ?? undefined,
-      legalReference: row.legalReference ?? undefined,
-      rawExcerpt: row.rawExcerpt,
-      targetRoles: row.targetRoles,
-      aiSummary: row.aiSummary ?? undefined,
-    };
+    const [row] = await this.db.select().from(alerts).where(eq(alerts.id, id)).limit(1);
+    return row ? toAlertRecord(row) : null;
   }
 
   async upsertAlert(record: AlertRecord, { preserveExisting = false } = {}): Promise<AlertRecord> {

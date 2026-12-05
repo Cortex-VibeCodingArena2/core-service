@@ -1,4 +1,4 @@
-import type { Embedder } from './embed.js';
+import { HashEmbedder, type Embedder } from './embed.js';
 import type { KnowledgeStore, Passage, SearchFilters, SearchUser } from './types.js';
 
 export type { Passage } from './types.js';
@@ -17,7 +17,7 @@ export type SearchKnowledge = (input: SearchInput) => Promise<Passage[]>;
  * Le filtre de droits (rôle + document) s'applique dans la requête sur le corpus interne ; le corpus juridique est public.
  */
 export function createSearchKnowledge(store: KnowledgeStore, embedder: Embedder, configuredMinSimilarity = 0.25): SearchKnowledge {
-  const minSimilarity = embedder.model === 'hash' ? 0.01 : configuredMinSimilarity;
+  const minSimilarity = embedder.model === HashEmbedder.model ? 0.01 : configuredMinSimilarity;
   return async ({ query, user, k = 8, filters }) => {
     const text = query.trim();
     if (!text) return [];
