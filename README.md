@@ -19,7 +19,7 @@ Sans clé ni base : `STORE=memory`, `LLM_PROVIDER=fake`, `RAG_MODE=fake`. Page d
 |---|---|---|
 | `INTERNAL_TOKEN` | Secret partagé avec integration-service pour `/internal/*` (32 car. min.) | requis |
 | `STORE` / `DATABASE_URL` | `memory` ou `postgres` (pgvector) | `postgres` |
-| `RAG_MODE` | `real` ou `fake` (passages de démo en dur) | `real` |
+| `RAG_MODE` | `real` ou `fake` (passages en dur pour travailler sur l'agent sans RAG ; la démo utilise `real`) | `real` |
 | `EMBEDDING_PROVIDER` / `EMBEDDING_MODEL` | `local` (e5-small) ou `fake` | `local` |
 | `LLM_API_KEY` / `LLM_MODEL` | Cerveau sur Mistral ; absent = LLM factice | `mistral-medium-latest` |
 | `OPENAI_API_KEY` / `OPENAI_MODEL` | Challenger ; absent = Challenger factice | `gpt-4o-mini` |
@@ -44,6 +44,6 @@ La liste complète et validée est dans `src/env.ts`. Les secrets viennent de Do
 - `src/agent/` : boucle de l'agent, outils `search_internal` / `search_legal` / `load_skill`, profils, Challenger, routes.
 - `src/skills/<nom>/SKILL.md` : skills chargés à la demande (onboarding, doc-drift, bus-factor, conformite, tresorier, planification).
 - `src/cache/` : cache de prompt et cache de réponses (clé = question + droits), compteurs de coût.
-- `fixtures/` : données de démo de l'entreprise fictive.
+- `fixtures/` : petit jeu hors ligne pour `npm run rag:demo` et les tests du core. La vraie démo ne passe pas par là : l'entreprise fictive vit dans le repo [`demo-data`](https://github.com/Cortex-VibeCodingArena2/demo-data) et arrive dans le core par integration-service (`POST /internal/ingest`), comme des données réelles.
 
 Règles : ne jamais logguer ni commiter de secret ; tout nouveau filtre de droits doit être couvert par un test de non-fuite.
