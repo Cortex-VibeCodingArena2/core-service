@@ -99,7 +99,14 @@ export class PostgresKnowledgeStore implements KnowledgeStore {
     const { rows } = await this.db.transaction(async (tx) => {
       // Le filtre de droits peut éliminer beaucoup de voisins : on élargit la recherche HNSW.
       await tx.execute(sql`SET LOCAL hnsw.ef_search = 200`);
-      await tx.execute(sql`SET LOCAL hnsw.iterative_scan = relaxed_order`);
+      // hnsw.iterative_scan n'existe que depuis pgvector 0.8 : un SAVEPOINT évite d'avorter la transaction sur < 0.8.
+      await tx.execute(sql`SAVEPOINT hnsw_iter`);
+      try {
+        await tx.execute(sql`SET LOCAL hnsw.iterative_scan = relaxed_order`);
+        await tx.execute(sql`RELEASE SAVEPOINT hnsw_iter`);
+      } catch {
+        await tx.execute(sql`ROLLBACK TO SAVEPOINT hnsw_iter`);
+      }
       return tx.execute<{
         document_key: string; title: string | null; url: string | null; text: string; score: number;
         content_type: string; author: string | null; timestamp: string; metadata: Record<string, unknown>;

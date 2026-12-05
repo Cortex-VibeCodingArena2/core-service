@@ -1,4 +1,5 @@
-import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { z } from 'zod';
 import { createDb } from './index.js';
@@ -12,7 +13,7 @@ export async function runMigrations(databaseUrl: string) {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   await runMigrations(z.url({ protocol: /^postgres(ql)?$/ }).parse(process.env.DATABASE_URL));
   console.info('PostgreSQL migrations applied');
 }

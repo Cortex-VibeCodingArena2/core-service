@@ -31,9 +31,24 @@ export function contentHash(e: CanonicalEvent, embeddingModel: string) {
 
 const grantOf = (e: CanonicalEvent): Grant => ({
   visibility: e.permissions.visibility,
-  read_emails: e.permissions.read_emails.map((x) => x.trim().toLowerCase()).filter(Boolean),
-  read_users: e.permissions.read_users,
+  read_emails: [...new Set(e.permissions.read_emails.map((x) => x.trim().toLowerCase()).filter(Boolean))].sort(),
+  read_users: [...new Set(e.permissions.read_users)].sort(),
 });
+
+function grantsEqual(a: Record<string, Grant>, b: Record<string, Grant>): boolean {
+  const keysA = Object.keys(a).sort();
+  const keysB = Object.keys(b).sort();
+  if (keysA.length !== keysB.length || keysA.some((k, i) => k !== keysB[i])) return false;
+  return keysA.every((k) => {
+    const ga = a[k]!;
+    const gb = b[k]!;
+    return ga.visibility === gb.visibility
+      && ga.read_emails.length === gb.read_emails.length
+      && ga.read_users.length === gb.read_users.length
+      && ga.read_emails.every((v, i) => v === gb.read_emails[i])
+      && ga.read_users.every((v, i) => v === gb.read_users[i]);
+  });
+}
 
 /** Valide tout le lot avant d'écrire quoi que ce soit : un lot invalide est refusé en entier (400). */
 export function parseEvents(raw: unknown[]) {
@@ -49,6 +64,23 @@ export function parseEvents(raw: unknown[]) {
 }
 
 export function createIngestor(store: KnowledgeStore, embedder: Embedder) {
+  const locks = new Map<string, Promise<void>>();
+
+  async function withDocumentLock(key: string, fn: () => Promise<void>) {
+    const prev = locks.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const tail = prev.then(() => gate);
+    locks.set(key, tail);
+    await prev;
+    try {
+      await fn();
+    } finally {
+      release();
+      if (locks.get(key) === tail) locks.delete(key);
+    }
+  }
+
   return async function ingest(events: CanonicalEvent[], deleted: DeletedRef[]): Promise<IngestResult> {
     const changed = new Set<string>();
     let accepted = 0;
@@ -61,51 +93,55 @@ export function createIngestor(store: KnowledgeStore, embedder: Embedder) {
 
     for (const e of latest.values()) {
       const key = documentKey(e);
-      const hash = contentHash(e, embedder.model);
-      const existing = await store.getDocument(key);
-      const grants = { ...(existing?.grants ?? {}), [e.owner_user_id]: grantOf(e) };
-      const doc: StoredDocument = {
-        documentKey: key,
-        connector: e.connector,
-        sourceTool: e.source_tool,
-        sourceId: e.source_id,
-        title: e.title,
-        url: e.source_url,
-        contentType: e.content_type,
-        authorName: e.author.name,
-        authorEmail: e.author.email?.toLowerCase() ?? null,
-        timestamp: e.timestamp,
-        contentHash: hash,
-        grants,
-        metadata: e.metadata,
-      };
-      if (existing && existing.contentHash === hash) {
-        // Même contenu : droits et métadonnées seulement, sans revectoriser.
-        await store.saveDocument(doc, null);
-        unchanged++;
-        if (JSON.stringify(existing.grants) !== JSON.stringify(grants)) changed.add(key);
-        continue;
-      }
-      const texts = chunkEvent(e).filter((t) => t.trim());
-      const vectors = texts.length ? await embedder.embedPassages(texts) : [];
-      await store.saveDocument(doc, texts.map((text, position) => ({ position, text, embedding: vectors[position]! })));
-      accepted++;
-      changed.add(key);
+      await withDocumentLock(key, async () => {
+        const hash = contentHash(e, embedder.model);
+        const existing = await store.getDocument(key);
+        const grants = { ...(existing?.grants ?? {}), [e.owner_user_id]: grantOf(e) };
+        const doc: StoredDocument = {
+          documentKey: key,
+          connector: e.connector,
+          sourceTool: e.source_tool,
+          sourceId: e.source_id,
+          title: e.title,
+          url: e.source_url,
+          contentType: e.content_type,
+          authorName: e.author.name,
+          authorEmail: e.author.email?.toLowerCase() ?? null,
+          timestamp: e.timestamp,
+          contentHash: hash,
+          grants,
+          metadata: e.metadata,
+        };
+        if (existing && existing.contentHash === hash) {
+          // Même contenu : droits et métadonnées seulement, sans revectoriser.
+          await store.saveDocument(doc, null);
+          unchanged++;
+          if (!grantsEqual(existing.grants, grants)) changed.add(key);
+          return;
+        }
+        const texts = chunkEvent(e).filter((t) => t.trim());
+        const vectors = texts.length ? await embedder.embedPassages(texts) : [];
+        await store.saveDocument(doc, texts.map((text, position) => ({ position, text, embedding: vectors[position]! })));
+        accepted++;
+        changed.add(key);
+      });
     }
 
     for (const ref of deleted) {
       const key = documentKey(ref);
-      const existing = await store.getDocument(key);
-      if (!existing) continue;
-      const { [ref.owner_user_id]: _gone, ...rest } = existing.grants;
-      if (Object.keys(rest).length && Object.keys(rest).length < Object.keys(existing.grants).length) {
-        // D'autres utilisateurs voient encore ce document : on retire seulement ce propriétaire.
-        await store.saveDocument({ ...existing, grants: rest }, null);
-      } else if (!Object.keys(rest).length) {
-        await store.deleteDocument(key);
-        removed++;
-      } else continue;
-      changed.add(key);
+      await withDocumentLock(key, async () => {
+        const existing = await store.getDocument(key);
+        if (!existing) return;
+        const { [ref.owner_user_id]: _gone, ...rest } = existing.grants;
+        if (Object.keys(rest).length && Object.keys(rest).length < Object.keys(existing.grants).length) {
+          // D'autres utilisateurs voient encore ce document : on retire seulement ce propriétaire.
+          await store.saveDocument({ ...existing, grants: rest }, null);
+        } else if (!Object.keys(rest).length) {
+          await store.deleteDocument(key);
+          removed++;
+        } else return;
+        changed.add(key);
+      });
     }
 
     return { accepted, unchanged, deleted: removed, changedKeys: [...changed] };

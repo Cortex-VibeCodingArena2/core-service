@@ -1,5 +1,9 @@
 import { serve } from '@hono/node-server';
+import { createLlm, resolveProvider } from './agent/llm.js';
+import { resolveSearchKnowledge } from './agent/rag.js';
 import { createApp } from './app.js';
+import { configureAnswerCache } from './cache/answers.js';
+import { configurePrices } from './cache/stats.js';
 import { runMigrations } from './db/migrate.js';
 import { coreEnv } from './env.js';
 import { createIngestor } from './ingest/service.js';
@@ -9,20 +13,38 @@ import { MemoryKnowledgeStore } from './rag/store/memory.js';
 import { PostgresKnowledgeStore } from './rag/store/postgres.js';
 
 const env = coreEnv.parse(process.env);
+configurePrices({
+  inputPerMTok: env.LLM_PRICE_INPUT_PER_MTOK,
+  outputPerMTok: env.LLM_PRICE_OUTPUT_PER_MTOK,
+  cachedRatio: env.LLM_PRICE_CACHED_RATIO,
+});
+configureAnswerCache({ ttlSeconds: env.ANSWER_CACHE_TTL_SECONDS });
+
 if (env.STORE === 'postgres') await runMigrations(env.DATABASE_URL!);
 const store = env.STORE === 'postgres' ? new PostgresKnowledgeStore(env.DATABASE_URL!) : new MemoryKnowledgeStore();
-const embedder = new E5Embedder(env.EMBEDDING_MODEL, env.EMBEDDING_DIM, { cacheDir: env.MODELS_DIR, offline: env.EMBEDDING_OFFLINE });
-// Chargé au démarrage : la première question ne paie pas les ~2 s de chargement du modèle.
-embedder.warmup().then(
-  () => console.info(`embeddings ready (${env.EMBEDDING_MODEL})`),
-  (error) => console.error('embedding model failed to load (run `npm run models:download`)', error),
-);
+const embedder = new E5Embedder(env.EMBEDDING_MODEL, env.EMBEDDING_DIM, {
+  cacheDir: env.MODELS_DIR,
+  offline: env.EMBEDDING_OFFLINE,
+});
+// Chargé au démarrage en mode réel : la première question ne paie pas les ~2 s de chargement du modèle.
+if (env.RAG_MODE === 'real') {
+  embedder.warmup().then(
+    () => console.info(`embeddings ready (${env.EMBEDDING_MODEL})`),
+    (error) => console.error('embedding model failed to load (run `npm run models:download`)', error),
+  );
+}
 setSearchKnowledge(createSearchKnowledge(store, embedder));
 
 let draining = false;
-const app = createApp({ internalToken: env.INTERNAL_TOKEN, store, ingest: createIngestor(store, embedder), isDraining: () => draining });
+const app = createApp({
+  internalToken: env.INTERNAL_TOKEN,
+  store,
+  ingest: createIngestor(store, embedder),
+  agent: { llm: createLlm(env), search: await resolveSearchKnowledge(env.RAG_MODE) },
+  isDraining: () => draining,
+});
 const server = serve({ fetch: app.fetch, hostname: '0.0.0.0', port: env.PORT });
-console.info(`core-service listening on :${env.PORT} (store=${env.STORE})`);
+console.info(`core-service listening on :${env.PORT} (store=${env.STORE}, LLM ${resolveProvider(env)} ${env.LLM_MODEL}, RAG ${env.RAG_MODE})`);
 
 function shutdown() {
   if (draining) return;
