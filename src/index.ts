@@ -7,6 +7,7 @@ import { configureAnswerCache } from './cache/answers.js';
 import { configurePrices } from './cache/stats.js';
 import { runMigrations } from './db/migrate.js';
 import { coreEnv } from './env.js';
+import { MemoryGovernanceStore, PostgresGovernanceStore } from './governance/store.js';
 import { createIngestor } from './ingest/service.js';
 import { E5Embedder, HashEmbedder } from './rag/embed.js';
 import { createSearchKnowledge, setSearchKnowledge } from './rag/search.js';
@@ -23,6 +24,7 @@ configureAnswerCache({ ttlSeconds: env.ANSWER_CACHE_TTL_SECONDS });
 
 if (env.STORE === 'postgres') await runMigrations(env.DATABASE_URL!);
 const store = env.STORE === 'postgres' ? new PostgresKnowledgeStore(env.DATABASE_URL!) : new MemoryKnowledgeStore();
+const governance = env.STORE === 'postgres' ? new PostgresGovernanceStore(env.DATABASE_URL!) : new MemoryGovernanceStore();
 const embedder = env.EMBEDDING_PROVIDER === 'fake'
   ? new HashEmbedder(env.EMBEDDING_DIM)
   : new E5Embedder(env.EMBEDDING_MODEL, env.EMBEDDING_DIM, {
@@ -49,6 +51,7 @@ const app = createApp({
     challenger: createChallenger(env),
     store,
   },
+  governance,
   isDraining: () => draining,
 });
 const server = serve({ fetch: app.fetch, hostname: '0.0.0.0', port: env.PORT });
@@ -61,6 +64,7 @@ function shutdown() {
   server.close(async (error) => {
     try {
       await store.close();
+      await governance.close?.();
       if (error) process.exitCode = 1;
     } catch {
       process.exitCode = 1;
