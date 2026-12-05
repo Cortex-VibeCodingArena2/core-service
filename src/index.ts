@@ -1,5 +1,4 @@
 import { serve } from '@hono/node-server';
-import { createChallenger, resolveChallengerProvider } from './agent/challenger.js';
 import { createLlm, resolveProvider } from './agent/llm.js';
 import { resolveSearchKnowledge } from './agent/rag.js';
 import { createApp } from './app.js';
@@ -48,14 +47,13 @@ const app = createApp({
   agent: {
     llm: createLlm(env),
     search: await resolveSearchKnowledge(env.RAG_MODE),
-    challenger: createChallenger(env),
     store,
   },
   governance,
   isDraining: () => draining,
 });
 const server = serve({ fetch: app.fetch, hostname: env.HOST, port: env.PORT });
-console.info(`core-service listening on :${env.PORT} (store=${env.STORE}, LLM ${resolveProvider(env)} ${env.LLM_MODEL}, Challenger ${resolveChallengerProvider(env)}, RAG ${env.RAG_MODE})`);
+console.info(`core-service listening on :${env.PORT} (store=${env.STORE}, LLM ${resolveProvider(env)} ${env.LLM_MODEL}, RAG ${env.RAG_MODE})`);
 
 function shutdown() {
   if (draining) return;

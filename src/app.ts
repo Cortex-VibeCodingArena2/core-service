@@ -5,7 +5,10 @@ import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
 import { agentRoutes, type AgentDeps } from './agent/routes.js';
 import { onDocumentsChanged as defaultOnChanged } from './cache/answers.js';
+import { orgImportSchema, validateOrgImport } from './governance/org.js';
 import { governanceRoutes } from './governance/routes.js';
+import { withRecipients } from './governance/routing.js';
+import { lookupProcesses } from './governance/processes.js';
 import { evaluateIngestedEvents } from './governance/service.js';
 import type { GovernanceStore } from './governance/types.js';
 import { ingestBatch } from './ingest/contract.js';
@@ -20,6 +23,7 @@ const internalAlertBatch = z.object({
     shortContext: z.string().min(1).max(400),
     legalReference: z.string().min(1).max(200),
     rawExcerpt: z.string().max(1_000),
+    relatedPerson: z.string().min(1).max(200).optional(),
     severity: z.enum(['critical', 'warning']).default('critical'),
   })).min(1).max(100),
 });
@@ -109,7 +113,7 @@ export function createApp({
         }
         if (governance && events.length > 0) {
           try {
-            await evaluateIngestedEvents({ events, governance, knowledgeStore: store });
+            await evaluateIngestedEvents({ events, governance, knowledgeStore: store, llm: agent?.llm });
           } catch (error) {
             console.error('evaluateIngestedEvents failed', error);
           }
@@ -134,36 +138,70 @@ export function createApp({
       const parsed = internalAlertBatch.safeParse(await c.req.json().catch(() => null));
       if (!parsed.success) return c.json({ error: 'invalid_body' }, 400);
       const nowIso = new Date().toISOString();
+      const [org, allProcesses] = await Promise.all([
+        governance.listOrgMembers(),
+        governance.listProcesses(),
+      ]);
       for (const item of parsed.data.alerts) {
         const sourceTool = item.sourceTool === 'gmail' || item.sourceTool === 'google_drive'
           ? item.sourceTool
           : 'internal';
         const sourceKey = createHash('sha256').update(JSON.stringify([item.sourceTool, item.sourceLabel])).digest('hex');
-        await governance.upsertAlert({
-          id: `alert-legal-${sourceKey}`,
-          kind: 'legal_risk',
-          severity: item.severity,
-          status: 'open',
-          title: item.title,
-          shortContext: item.shortContext,
-          sourceLabel: item.sourceLabel,
-          sourceTool,
-          createdAt: nowIso,
-          legalReference: item.legalReference,
-          rawExcerpt: item.rawExcerpt,
-          targetRoles: ['direction', 'hr_dpo'],
-        }, { preserveExisting: true });
+        await governance.upsertAlert(
+          withRecipients(
+            {
+              id: `alert-legal-${sourceKey}`,
+              kind: 'legal_risk',
+              severity: item.severity,
+              status: 'open',
+              title: item.title,
+              shortContext: item.shortContext,
+              sourceLabel: item.sourceLabel,
+              sourceTool,
+              createdAt: nowIso,
+              relatedPerson: item.relatedPerson,
+              legalReference: item.legalReference,
+              rawExcerpt: item.rawExcerpt,
+              targetRoles: ['direction', 'hr_dpo'],
+            },
+            org,
+            allProcesses,
+          ),
+          { preserveExisting: true },
+        );
       }
       return c.json({ accepted: parsed.data.alerts.length }, 201);
+    });
+
+    app.put('/internal/org', bodyLimit({
+      maxSize: 1024 * 1024,
+      onError: (c) => c.json({ error: 'request_too_large' }, 413),
+    }), async (c) => {
+      const parsed = orgImportSchema.safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success) {
+        const issue = parsed.error.issues[0];
+        const reason = issue ? `${issue.path.join('.') || 'body'}: ${issue.message}` : 'invalid_body';
+        return c.json({ error: 'invalid_org', reason }, 400);
+      }
+      const existing = await governance.listOrgMembers();
+      const validation = validateOrgImport(parsed.data.members, existing, parsed.data.mode);
+      if (!validation.ok) {
+        return c.json({ error: 'invalid_org', reason: validation.reason }, 400);
+      }
+      await governance.replaceOrgMembers(validation.members);
+      return c.json({ count: validation.members.length });
     });
   }
 
   // Partie agent : POST /chat, GET /insights/costs, GET /demo (hors prod).
-  if (agent) app.route('/', agentRoutes(agent));
+  if (agent) {
+    const processes = agent.processes ?? (governance ? (query: string) => lookupProcesses(governance, query) : undefined);
+    app.route('/', agentRoutes({ ...agent, ...(processes ? { processes } : {}) }));
+  }
 
   // Gouvernance : /processes* et /alerts* filtrés par rôle.
   if (governance) {
-    app.route('/', governanceRoutes({ governance, llm: agent?.llm, search: agent?.search }));
+    app.route('/', governanceRoutes({ governance, llm: agent?.llm }));
   }
 
   app.onError((error, c) => {
