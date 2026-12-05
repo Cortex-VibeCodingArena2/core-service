@@ -12,15 +12,21 @@ export const coreEnv = z.object({
   EMBEDDING_PROVIDER: z.enum(['local', 'fake']).default('local'),
   EMBEDDING_MODEL: z.string().min(1).default('Xenova/multilingual-e5-small'),
   EMBEDDING_DIM: z.coerce.number().int().positive().default(384),
+  EMBEDDING_MIN_SIMILARITY: z.coerce.number().min(0).max(1).default(0.25),
   MODELS_DIR: z.string().min(1).default('.cache/models'),
   EMBEDDING_OFFLINE: bool,
-  // `real` utilise src/rag/search.ts ; `fake` sert les passages Helios en dur sans base ni modèle.
+  // `real` utilise src/rag/search.ts ; `fake` sert les passages de démo en dur sans base ni modèle.
   RAG_MODE: z.enum(['fake', 'real']).default('real'),
-  // Agent
+  // Agent (Cerveau sur Mistral)
   LLM_PROVIDER: z.enum(['mistral', 'fake']).optional(), // défaut : mistral si LLM_API_KEY est présent, sinon fake
   LLM_API_KEY: optionalSecret,
   LLM_MODEL: z.string().min(1).default('mistral-medium-latest'),
   LLM_BASE_URL: z.url({ protocol: /^https?$/ }).default('https://api.mistral.ai/v1'),
+  // Challenger (vérificateur indépendant sur OpenAI / clé Codex)
+  CHALLENGER_PROVIDER: z.enum(['openai', 'fake']).optional(), // défaut : openai si OPENAI_API_KEY est présent, sinon fake
+  OPENAI_API_KEY: optionalSecret,
+  OPENAI_MODEL: z.string().min(1).default('gpt-4o-mini'),
+  OPENAI_BASE_URL: z.url({ protocol: /^https?$/ }).default('https://api.openai.com/v1'),
   // Prix en euros par million de tokens, pour le skill `tresorier` (cache facturé à 10 % chez Mistral).
   LLM_PRICE_INPUT_PER_MTOK: z.coerce.number().nonnegative().default(0.4),
   LLM_PRICE_OUTPUT_PER_MTOK: z.coerce.number().nonnegative().default(2),

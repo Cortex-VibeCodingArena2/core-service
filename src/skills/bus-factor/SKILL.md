@@ -3,8 +3,8 @@ Quand l'utiliser — Évaluer la continuité d'un savoir ou d'un processus si so
 
 ## Démarche
 
-1. Liste les activités critiques du périmètre, leurs livrables et leurs échéances. Lance search_knowledge avec « [activité] procédure mode opératoire propriétaire suppléant accès partagé ».
-2. Lance search_knowledge avec « [activité] incident récurrent escalade résolution [équipe] » et « [activité] passation formation binôme validation exercice de reprise ».
+1. Liste les activités critiques du périmètre, leurs livrables et leurs échéances. Lance search_internal avec « [activité] procédure mode opératoire propriétaire suppléant accès partagé ».
+2. Lance search_internal avec « [activité] incident récurrent escalade résolution [équipe] » et « [activité] passation formation binôme validation exercice de reprise ».
 3. Relève les documents dont le partage est explicitement restreint, les sujets pour lesquels un seul rôle revient et les incidents dirigés systématiquement vers le même relais. Recherche un contre-exemple et un suppléant autonome.
 4. Attribue un score sur 6. Note chaque axe de 0 à 2. Dépendance humaine — plusieurs relais autonomes, relais partiel, relais unique. Documentation — accessible et testée, incomplète, absente ou inaccessible selon les sources. Impact — reportable, perturbation notable, activité critique bloquée.
 5. Interprète le total proposé ainsi. De 0 à 2, faible. De 3 à 4, modéré. De 5 à 6, élevé. Si un axe est inconnu, donne la plage possible en comptant de 0 à 2 pour cet axe.
@@ -42,7 +42,7 @@ Utilise le gabarit suivant. Pose les dix questions sur l'activité sélectionné
 ## Sources
 
 Cite chaque affirmation factuelle avec l'étiquette du passage [Sn], juste après la phrase, y compris les signaux utilisés dans le score.
-N'invente jamais de source. Utilise les étiquettes fournies par search_knowledge. Pour un texte juridique, cite « Article N du RGPD [Sn] ».
+N'invente jamais de source. Utilise les étiquettes fournies par search_internal. Pour un texte juridique, cite « Article N du RGPD [Sn] ».
 Si aucun passage pertinent n'est trouvé, dis-le et propose de contacter le responsable d'activité ou l'équipe qui coordonne les incidents.
 
 ## Garde-fous

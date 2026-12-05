@@ -1,5 +1,6 @@
-// Contrats partagés par l'agent. `Passage` et `SearchInput` recopient la signature de
-// `searchKnowledge()` décrite dans le README (fournie par la partie RAG, src/rag/search.ts).
+// Contrats partagés par l'agent et le RAG à 2 corpus (`internal` et `legal`).
+
+export type Corpus = 'internal' | 'legal';
 
 export type Passage = {
   documentKey: string; // `${connector}:${source_tool}:${source_id}`
@@ -13,15 +14,15 @@ export type Passage = {
   metadata: Record<string, unknown>;
 };
 
-export type UserIdentity = { id: string; email: string; domain: string };
+export type UserIdentity = { id: string; email: string; domain: string; role?: string };
 
-export type UserProfile = UserIdentity & { name: string; role: string; team: string };
+export type UserProfile = UserIdentity & { role: string; name: string; team: string };
 
 export type SearchInput = {
   query: string;
   user: UserIdentity;
   k?: number;
-  filters?: { connector?: string; contentType?: string[]; law?: string };
+  filters?: { corpus?: Corpus; connector?: string; contentType?: string[]; law?: string };
 };
 
 export type SearchKnowledge = (input: SearchInput) => Promise<Passage[]>;
@@ -66,4 +67,36 @@ export type LlmRequest = {
 export interface LlmClient {
   /** Un appel au modèle. Émet le texte au fil de l'eau, puis les appels d'outils complets, puis l'usage. */
   stream(request: LlmRequest): AsyncIterable<LlmChunk>;
+}
+
+// --- Challenger (vérificateur indépendant sur OpenAI) ---
+
+export type ClaimStatus = 'confirmé' | 'contradiction' | 'non_verifiable';
+
+export type ChallengeClaim = {
+  claim: string;
+  status: ClaimStatus;
+  evidence?: string;
+};
+
+export type ChallengeVerdict = {
+  status: ClaimStatus;
+  severity: 'info' | 'warning' | 'critical';
+  escalateToDpo: boolean;
+  dpoContact: string | null;
+  legalArticle: string | null;
+  claims: ChallengeClaim[];
+  summary: string;
+  provider: 'openai' | 'fake';
+};
+
+export interface ChallengerClient {
+  verify(input: {
+    question: string;
+    answer: string;
+    sources: Array<{ id: string; documentKey: string; title: string | null; contentType: string }>;
+    legalPassages: Passage[];
+    internalPassages: Passage[];
+    signal?: AbortSignal;
+  }): Promise<ChallengeVerdict>;
 }

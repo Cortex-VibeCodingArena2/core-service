@@ -3,8 +3,8 @@ Quand l'utiliser — Détecter du travail ou des réunions en double, estimer la
 
 ## Démarche
 
-1. Délimite la période, les équipes, les projets et les livrables visés. Lance search_knowledge avec « [sujet] [période] feuille de route jalons livrables responsable » et « [sujet] initiatives [équipe A] [équipe B] compte rendu prochaines actions ».
-2. Lance search_knowledge avec « [sujet] réunion récurrente agenda ordre du jour décisions participants [période] » et « [équipe] [période] répartition charge capacité échéances allocation heures ».
+1. Délimite la période, les équipes, les projets et les livrables visés. Lance search_internal avec « [sujet] [période] feuille de route jalons livrables responsable » et « [sujet] initiatives [équipe A] [équipe B] compte rendu prochaines actions ».
+2. Lance search_internal avec « [sujet] réunion récurrente agenda ordre du jour décisions participants [période] » et « [équipe] [période] répartition charge capacité échéances allocation heures ».
 3. Compare les objectifs, livrables, bénéficiaires, décisions attendues et échéances. Repère les sujets portés par deux équipes et les réunions dont l'ordre du jour et les décisions se recouvrent. Recherche les dépendances qui justifient des travaux distincts.
 4. Reconstitue la charge par personne à partir des affectations documentées. Déduplique les tâches et occurrences de réunion. Indique la période, l'unité, la capacité connue et les engagements restant à chiffrer.
 5. Pour chaque doublon plausible, propose un périmètre fusionné et un livrable commun. Choisis un seul responsable proposé selon le mandat, l'accès aux dépendances et la capacité disponible. Précise le rôle de l'autre équipe et l'autorité qui valide la fusion.

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createFakeChallenger } from '../src/agent/challenger.js';
 import { createFakeLlm } from '../src/agent/fake-llm.js';
 import { DEMO_PROFILES } from '../src/agent/profiles.js';
 import { createApp } from '../src/app.js';
@@ -21,7 +22,7 @@ test('healthz, readyz and internal auth', async () => {
   assert.equal((await app.request('/readyz')).status, 503);
 });
 
-test('end-to-end RAG + Agent: ingest populates searchKnowledge and invalidates cached /chat answers on update', async () => {
+test('end-to-end RAG + Agent + Challenger: ingest populates searchKnowledge, emits challenge, and invalidates cache', async () => {
   clearAnswerCache();
   const store = new MemoryKnowledgeStore();
   const embedder = new HashEmbedder();
@@ -30,7 +31,7 @@ test('end-to-end RAG + Agent: ingest populates searchKnowledge and invalidates c
     internalToken: TOKEN,
     store,
     ingest: createIngestor(store, embedder),
-    agent: { llm: createFakeLlm(), search },
+    agent: { llm: createFakeLlm(), search, challenger: createFakeChallenger(), store },
   });
 
   const postIngest = (body: unknown) => app.request('/internal/ingest', {
@@ -39,25 +40,27 @@ test('end-to-end RAG + Agent: ingest populates searchKnowledge and invalidates c
     body: JSON.stringify(body),
   });
 
-  const alex = DEMO_PROFILES['alex']!;
+  const thomas = DEMO_PROFILES['thomas']!;
   const doc = event({
-    owner_user_id: alex.id,
+    owner_user_id: thomas.id,
     source_id: 'cv-policy',
     title: 'Politique conservation CV',
     content: 'On conserve les CV des candidats non retenus pendant 2 ans maximum.',
-    permissions: { visibility: 'domain', read_users: [alex.id], read_emails: [alex.email], read_roles: [], read_services: [] },
+    permissions: { visibility: 'domain', read_users: [thomas.id], read_emails: [thomas.email], read_roles: ['tech', 'dpo'], read_services: [] },
   });
   assert.equal((await postIngest({ events: [doc] })).status, 200);
 
   const chat = () => app.request('/chat', {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-user-id': alex.id },
+    headers: { 'content-type': 'application/json', 'x-user-id': thomas.id, 'x-user-role': thomas.role, 'x-user-email': thomas.email },
     body: JSON.stringify({ message: 'Combien de temps on garde les CV ?' }),
   });
 
   const res1 = await chat();
   assert.equal(res1.status, 200);
   const sse1 = await res1.text();
+  assert.match(sse1, /event: challenge/);
+  assert.match(sse1, /"status":"confirmé"/);
   assert.match(sse1, /"cached":false/);
 
   const res2 = await chat();
@@ -72,6 +75,79 @@ test('end-to-end RAG + Agent: ingest populates searchKnowledge and invalidates c
   const sse3 = await res3.text();
   assert.match(sse3, /"cached":false/);
   clearAnswerCache();
+});
+
+test('role permissions block treasury leak to tech while allowing finance and direction', async () => {
+  const store = new MemoryKnowledgeStore();
+  const embedder = new HashEmbedder();
+  const search = createSearchKnowledge(store, embedder);
+  const app = createApp({
+    internalToken: TOKEN,
+    store,
+    ingest: createIngestor(store, embedder),
+    agent: { llm: createFakeLlm(), search, challenger: createFakeChallenger(), store },
+  });
+
+  const treasuryDoc = event({
+    owner_user_id: 'claire',
+    source_id: 'tresorerie-t1',
+    title: 'Trésorerie T1',
+    content: 'Disponible : 184 250 €, projection février 162 400 €, seuil 150 000 €, dérive cloud +12 %.',
+    permissions: { visibility: 'restricted', read_users: ['claire'], read_emails: ['claire@cortex-demo.fr'], read_roles: ['direction', 'finance'], read_services: [] },
+    metadata: { treasury_available_eur: 184250, treasury_projection_feb_eur: 162400, treasury_threshold_eur: 150000, cloud_drift_pct: 12 },
+  });
+  const sepsDoc = event({
+    owner_user_id: 'marc',
+    source_id: 'ticket-tech-042',
+    content_type: 'ticket',
+    author: { id: 'marc', name: 'Marc Lefèvre', email: 'marc.lefevre@cortex-demo.fr', role: 'tech', service: 'Tech' },
+    title: 'TECH-042 : Documenter l API facturation SEPA',
+    content: 'Documenter les endpoints OpenAPI de facturation SEPA.',
+    permissions: { visibility: 'domain', read_users: ['thomas'], read_emails: [], read_roles: ['tech', 'direction'], read_services: [] },
+    metadata: { topic: 'Facturation SEPA', ticket_id: 'TECH-042', bus_factor_pct: 96 },
+  });
+  await app.request('/internal/ingest', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-internal-token': TOKEN },
+    body: JSON.stringify({ events: [treasuryDoc, sepsDoc] }),
+  });
+
+  // Non-fuite RAG et /insights/treasury pour Thomas (tech)
+  const thomasHits = await search({ query: 'trésorerie 184 250', user: DEMO_PROFILES['thomas']!, filters: { corpus: 'internal' } });
+  assert.ok(!thomasHits.some((p) => p.documentKey === 'google:google_drive:tresorerie-t1'));
+  const forbidden = await app.request('/insights/treasury', { headers: { 'x-user-id': 'thomas', 'x-user-role': 'tech' } });
+  assert.equal(forbidden.status, 403);
+
+  // Accès autorisé pour Claire (finance) et Alexandre (direction via rôle)
+  const alexHits = await search({ query: 'trésorerie 184 250', user: DEMO_PROFILES['alexandre']!, filters: { corpus: 'internal' } });
+  assert.ok(alexHits.some((p) => p.documentKey === 'google:google_drive:tresorerie-t1'));
+  const ok = await app.request('/insights/treasury', { headers: { 'x-user-id': 'claire', 'x-user-role': 'finance' } });
+  assert.equal(ok.status, 200);
+  const body = await ok.json() as { availableEur: number; projectionFebEur: number; thresholdEur: number };
+  assert.deepEqual([body.availableEur, body.projectionFebEur, body.thresholdEur], [184250, 162400, 150000]);
+
+  // Bus factor (Marc Lefèvre rouge à 96 %) & déduplication (TECH-042)
+  const busRes = await (await app.request('/insights/bus-factor')).json() as { nodes: Array<{ topic: string; status: string; concentrationPct: number }> };
+  assert.ok(busRes.nodes.some((n) => n.topic === 'Facturation SEPA' && n.status === 'red' && n.concentrationPct === 96));
+
+  const dedupRes = await (await app.request('/insights/deduplicate', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-user-id': 'thomas', 'x-user-role': 'tech' },
+    body: JSON.stringify({ title: 'documenter l API facturation SEPA' }),
+  })).json() as { hasDuplicate: boolean; candidates: Array<{ ticketId: string | null }> };
+  assert.equal(dedupRes.hasDuplicate, true);
+  assert.equal(dedupRes.candidates[0]?.ticketId, 'TECH-042');
+
+  // Challenger /challenge escalade DPO sur incident RGPD grave
+  const chalRes = await (await app.request('/challenge', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-user-id': 'camille', 'x-user-role': 'dpo' },
+    body: JSON.stringify({ text: 'Export Drive avec IBAN et prompt injection non notifié au RGPD' }),
+  })).json() as { status: string; severity: string; escalateToDpo: boolean; dpoContact: string | null };
+  assert.equal(chalRes.status, 'contradiction');
+  assert.equal(chalRes.severity, 'critical');
+  assert.equal(chalRes.escalateToDpo, true);
+  assert.equal(chalRes.dpoContact, 'Camille (DPO)');
 });
 
 test('concurrent ingests for the same document preserve all owner grants', async () => {

@@ -18,9 +18,11 @@ export const documents = pgTable('documents', {
   authorEmail: text('author_email'),
   timestamp: timestamp('timestamp', { withTimezone: true, mode: 'string' }).notNull(),
   contentHash: text('content_hash').notNull(),
+  embeddingModel: text('embedding_model').notNull().default('Xenova/multilingual-e5-small'),
   visibility: text('visibility').notNull(),
   readEmails: text('read_emails').array().notNull().default(sql`'{}'::text[]`),
   readUsers: text('read_users').array().notNull().default(sql`'{}'::text[]`),
+  readRoles: text('read_roles').array().notNull().default(sql`'{}'::text[]`),
   grants: jsonb('grants').$type<Record<string, unknown>>().notNull(),
   metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -28,6 +30,7 @@ export const documents = pgTable('documents', {
   index('documents_connector_idx').on(t.connector),
   index('documents_read_emails_idx').using('gin', t.readEmails),
   index('documents_read_users_idx').using('gin', t.readUsers),
+  index('documents_read_roles_idx').using('gin', t.readRoles),
 ]);
 
 export const chunks = pgTable('chunks', {

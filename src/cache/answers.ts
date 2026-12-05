@@ -45,7 +45,13 @@ export function normalizeQuestion(question: string): string {
 }
 
 export function answerCacheKey(question: string, user: UserIdentity): string {
-  return JSON.stringify([user.id, user.email.toLowerCase(), user.domain.toLowerCase(), normalizeQuestion(question)]);
+  return JSON.stringify([
+    user.id,
+    (user.role ?? '').trim().toLowerCase(),
+    user.email.toLowerCase(),
+    user.domain.toLowerCase(),
+    normalizeQuestion(question),
+  ]);
 }
 
 const entries = new Map<string, CachedAnswer>();

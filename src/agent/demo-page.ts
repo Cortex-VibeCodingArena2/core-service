@@ -40,10 +40,9 @@ export const DEMO_PAGE = String.raw`<!DOCTYPE html>
     <div id="log"></div>
     <form id="f">
       <select id="user" title="Utilisateur (x-user-id)">
-        <option value="alex">Alex — nouvel arrivant</option><option value="camille">Camille — DG</option>
-        <option value="thomas">Thomas — Finance</option><option value="hugo">Hugo — Paiement</option>
-        <option value="lea">Léa — DPO</option><option value="sarah">Sarah — Produit</option>
-        <option value="julien">Julien — Support</option><option value="ines">Inès — Marketing</option>
+        <option value="thomas">Thomas — Tech</option><option value="claire">Claire — Finance</option>
+        <option value="alexandre">Alexandre — Direction</option><option value="camille">Camille — RH / DPO</option>
+        <option value="marc">Marc Lefèvre — Paiement SEPA</option>
       </select>
       <input id="q" placeholder="Pose une question…" autocomplete="off" required>
       <button id="send">Envoyer</button>
@@ -58,11 +57,11 @@ export const DEMO_PAGE = String.raw`<!DOCTYPE html>
 </main>
 <script>
 const examples = [
+  'Comment on déploie la facturation ?',
+  'Quelle est la situation de la trésorerie ?',
   'Combien de temps on garde les CV ?',
-  "Le budget de l'application mobile est-il validé ?",
-  'Que se passe-t-il si Hugo quitte l\'entreprise demain ?',
-  'Y a-t-il des tâches en double ce trimestre ?',
-  "L'incident du ticket SUP-1192 doit-il être notifié à la CNIL ?",
+  'Que se passe-t-il si Marc Lefèvre est absent ?',
+  'Tâche TECH-042 : documenter l’API SEPA',
   'Combien nous coûte Cortex et combien le cache fait-il économiser ?',
 ];
 const $ = (id) => document.getElementById(id);

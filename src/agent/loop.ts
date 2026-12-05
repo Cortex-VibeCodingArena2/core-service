@@ -44,7 +44,7 @@ function* chunkText(text: string, size = 24): Generator<string> {
 }
 
 export async function* runAgent(input: AgentInput): AsyncGenerator<AgentEvent> {
-  const user = { id: input.profile.id, email: input.profile.email, domain: input.profile.domain };
+  const user = { id: input.profile.id, email: input.profile.email, domain: input.profile.domain, role: input.profile.role };
   // Le cache de réponses ne sert que pour une question posée hors conversation :
   // avec un historique, la même phrase peut appeler une autre réponse.
   const cacheable = input.history.length === 0;

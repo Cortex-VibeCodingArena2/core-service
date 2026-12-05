@@ -2,10 +2,29 @@ import { sql } from 'drizzle-orm';
 import { createDb, type Db } from '../../db/index.js';
 import { chunks, documents } from '../../db/schema.js';
 import { RRF_K } from '../rrf.js';
-import { type ChunkInput, effectiveAccess, type Grant, type KnowledgeStore, type Passage, type SearchQuery, type StoredDocument } from '../types.js';
+import { type ChunkInput, type Corpus, effectiveAccess, type Grant, type KnowledgeStore, type Passage, type SearchQuery, type StoredDocument } from '../types.js';
 
 const CANDIDATES = 50;
 const toVector = (v: number[]) => `[${v.join(',')}]`;
+
+function toStoredDocument(row: typeof documents.$inferSelect): StoredDocument {
+  return {
+    documentKey: row.documentKey,
+    connector: row.connector,
+    sourceTool: row.sourceTool,
+    sourceId: row.sourceId,
+    title: row.title,
+    url: row.url,
+    contentType: row.contentType as StoredDocument['contentType'],
+    authorName: row.authorName,
+    authorEmail: row.authorEmail,
+    timestamp: new Date(row.timestamp).toISOString(),
+    contentHash: row.contentHash,
+    embeddingModel: row.embeddingModel,
+    grants: row.grants as Record<string, Grant>,
+    metadata: row.metadata,
+  };
+}
 
 export class PostgresKnowledgeStore implements KnowledgeStore {
   private readonly pool;
@@ -17,22 +36,16 @@ export class PostgresKnowledgeStore implements KnowledgeStore {
 
   async getDocument(key: string): Promise<StoredDocument | null> {
     const [row] = await this.db.select().from(documents).where(sql`${documents.documentKey} = ${key}`).limit(1);
-    if (!row) return null;
-    return {
-      documentKey: row.documentKey,
-      connector: row.connector,
-      sourceTool: row.sourceTool,
-      sourceId: row.sourceId,
-      title: row.title,
-      url: row.url,
-      contentType: row.contentType as StoredDocument['contentType'],
-      authorName: row.authorName,
-      authorEmail: row.authorEmail,
-      timestamp: new Date(row.timestamp).toISOString(),
-      contentHash: row.contentHash,
-      grants: row.grants as Record<string, Grant>,
-      metadata: row.metadata,
-    };
+    return row ? toStoredDocument(row) : null;
+  }
+
+  async listDocuments(filters?: { corpus?: Corpus }): Promise<StoredDocument[]> {
+    const rows = filters?.corpus === 'legal'
+      ? await this.db.select().from(documents).where(sql`${documents.contentType} = 'regulation'`)
+      : filters?.corpus === 'internal'
+        ? await this.db.select().from(documents).where(sql`${documents.contentType} <> 'regulation'`)
+        : await this.db.select().from(documents);
+    return rows.map(toStoredDocument);
   }
 
   async saveDocument(doc: StoredDocument, newChunks: ChunkInput[] | null) {
@@ -49,9 +62,11 @@ export class PostgresKnowledgeStore implements KnowledgeStore {
       authorEmail: doc.authorEmail,
       timestamp: doc.timestamp,
       contentHash: doc.contentHash,
+      embeddingModel: doc.embeddingModel,
       visibility: access.visibility,
       readEmails: access.readEmails,
       readUsers: access.readUsers,
+      readRoles: access.readRoles,
       grants: doc.grants,
       metadata: doc.metadata,
       updatedAt: new Date(),
@@ -78,23 +93,32 @@ export class PostgresKnowledgeStore implements KnowledgeStore {
   }
 
   /**
-   * Hybride : top 50 vectoriel (HNSW, cosinus) + top 50 plein texte (tsvector french),
-   * fusion RRF. Le filtre de droits est dans les deux sous-requêtes, avant le classement.
+   * Hybride : top 50 vectoriel (HNSW, cosinus >= minSimilarity) + top 50 plein texte (tsvector french),
+   * fusion RRF. Le filtre de droits (rôle + document) s'applique au corpus interne ; le juridique est public.
    */
-  async search({ text, embedding, user, k, filters }: SearchQuery): Promise<Passage[]> {
+  async search({ text, embedding, embeddingModel, minSimilarity, user, k, filters }: SearchQuery): Promise<Passage[]> {
     const email = user.email.trim().toLowerCase();
     const domain = user.domain.trim().toLowerCase();
-    const conditions = [sql`(
-      d.visibility = 'public'
-      OR (d.visibility = 'domain' AND ${domain} <> '' AND split_part(d.author_email, '@', 2) = ${domain})
-      OR (${email} <> '' AND ${email} = ANY (d.read_emails))
-      OR (${user.id} <> '' AND ${user.id} = ANY (d.read_users))
-    )`];
+    const role = (user.role ?? '').trim().toLowerCase();
+    const conditions = [
+      sql`d.embedding_model = ${embeddingModel}`,
+      sql`(
+        d.content_type = 'regulation'
+        OR d.visibility = 'public'
+        OR (d.visibility = 'domain' AND ${domain} <> '' AND split_part(d.author_email, '@', 2) = ${domain})
+        OR (${email} <> '' AND ${email} = ANY (d.read_emails))
+        OR (${user.id} <> '' AND ${user.id} = ANY (d.read_users))
+        OR (${role} <> '' AND ${role} = ANY (d.read_roles))
+      )`,
+    ];
+    if (filters?.corpus === 'legal') conditions.push(sql`d.content_type = 'regulation'`);
+    if (filters?.corpus === 'internal') conditions.push(sql`d.content_type <> 'regulation'`);
     if (filters?.connector) conditions.push(sql`d.connector = ${filters.connector}`);
     if (filters?.contentType?.length) conditions.push(sql`d.content_type = ANY (${filters.contentType}::text[])`);
     if (filters?.law) conditions.push(sql`d.metadata->>'law' = ${filters.law}`);
     const where = sql.join(conditions, sql` AND `);
     const vector = toVector(embedding);
+    const maxDistance = 1 - minSimilarity;
 
     const { rows } = await this.db.transaction(async (tx) => {
       // Le filtre de droits peut éliminer beaucoup de voisins : on élargit la recherche HNSW.
@@ -116,7 +140,7 @@ export class PostgresKnowledgeStore implements KnowledgeStore {
           SELECT c.id, row_number() OVER (ORDER BY c.embedding <=> q.v) AS r
           FROM (
             SELECT c.id, c.embedding FROM chunks c JOIN documents d USING (document_key), q
-            WHERE ${where}
+            WHERE ${where} AND (c.embedding <=> q.v) <= ${maxDistance}::float8
             ORDER BY c.embedding <=> q.v
             LIMIT ${CANDIDATES}
           ) c, q

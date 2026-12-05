@@ -22,6 +22,8 @@ sbom/
 ci-digests/
 .env.ci
 .ci-stack.log
+__pycache__/
+*.py[cod]
 
 # Données locales (RAG, cache, exports de démo)
 data/

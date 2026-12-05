@@ -1,8 +1,7 @@
-import { getCostInsights } from '../cache/stats.js';
 import { SKILLS, isSkillName, loadSkillContent } from '../skills/index.js';
 import type { NumberedPassage } from './context.js';
-import type { Passage, SearchKnowledge, ToolDef, UserIdentity } from './types.js';
 import { formatPassage } from './context.js';
+import type { Corpus, Passage, SearchKnowledge, ToolDef, UserIdentity } from './types.js';
 
 /** Numérote les passages vus pendant une réponse (S1, S2…) sans doublon. */
 export class SourceRegistry {
@@ -36,19 +35,34 @@ export const TOOL_DEFS: ToolDef[] = [
   {
     type: 'function',
     function: {
-      name: 'search_knowledge',
-      description: "Cherche dans la base de l'entreprise (mails, docs, agenda) et dans les textes juridiques, en respectant les droits de l'utilisateur. Renvoie des passages étiquetés [Sn] à citer.",
+      name: 'search_internal',
+      description: "Cherche dans le corpus interne de l'entreprise (mails, docs, agenda, tickets, trésorerie), filtré selon le rôle et les droits de l'utilisateur. Renvoie des passages étiquetés [Sn] à citer.",
       parameters: {
         type: 'object',
         properties: {
-          query: { type: 'string', description: 'Requête en français, précise (mots-clés, nom, article).' },
+          query: { type: 'string', description: 'Requête en français, précise (mots-clés, nom, projet).' },
           k: { type: 'integer', minimum: 1, maximum: 12, description: 'Nombre de passages (8 par défaut).' },
           content_type: {
             type: 'array',
-            items: { type: 'string', enum: ['message', 'doc', 'event', 'file', 'ticket', 'regulation'] },
-            description: 'Restreint aux types de contenu donnés.',
+            items: { type: 'string', enum: ['message', 'doc', 'event', 'file', 'ticket'] },
+            description: 'Restreint aux types de contenu internes donnés.',
           },
-          law: { type: 'string', description: 'Restreint à un texte juridique, ex. RGPD, AI Act, CNIL.' },
+        },
+        required: ['query'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'search_legal',
+      description: 'Cherche dans le corpus juridique public (RGPD, AI Act, fiches CNIL, Code du travail). Renvoie des passages étiquetés [Sn] à citer.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'Requête juridique en français (article, obligation, délai).' },
+          k: { type: 'integer', minimum: 1, maximum: 12, description: 'Nombre de passages (8 par défaut).' },
+          law: { type: 'string', description: 'Restreint à un texte juridique, ex. RGPD, AI Act, CNIL, Code du travail.' },
         },
         required: ['query'],
       },
@@ -64,14 +78,6 @@ export const TOOL_DEFS: ToolDef[] = [
         properties: { name: { type: 'string', enum: SKILLS.map((s) => s.name) } },
         required: ['name'],
       },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'get_cost_insights',
-      description: "Renvoie les compteurs de coûts de Cortex : tokens consommés, tokens servis par le cache, réponses servies par le cache, euros dépensés et économisés.",
-      parameters: { type: 'object', properties: {} },
     },
   },
 ];
@@ -94,24 +100,33 @@ function parseArgs(raw: string): Record<string, unknown> {
   }
 }
 
+async function runCorpusSearch(corpus: Corpus, args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
+  const query = typeof args['query'] === 'string' ? args['query'].trim() : '';
+  if (!query) return { content: 'Erreur : paramètre query manquant.', summary: 'requête vide' };
+  const k = typeof args['k'] === 'number' ? Math.min(Math.max(Math.trunc(args['k']), 1), 12) : 8;
+  const contentType = corpus === 'internal' && Array.isArray(args['content_type'])
+    ? args['content_type'].filter((t): t is string => typeof t === 'string')
+    : undefined;
+  const law = corpus === 'legal' && typeof args['law'] === 'string' && args['law'] ? args['law'] : undefined;
+  const passages = ctx.sources.add(await ctx.search({
+    query,
+    user: ctx.user,
+    k,
+    filters: { corpus, ...(contentType?.length ? { contentType } : {}), ...(law ? { law } : {}) },
+  }));
+  return {
+    content: passages.length === 0 ? 'Aucun passage trouvé pour cette requête.' : passages.map(formatPassage).join('\n\n'),
+    summary: `${passages.length} passage(s) [${corpus}] pour « ${query} »`,
+  };
+}
+
 export async function runTool(name: string, rawArgs: string, ctx: ToolContext): Promise<ToolResult> {
   const args = parseArgs(rawArgs);
   switch (name) {
-    case 'search_knowledge': {
-      const query = typeof args['query'] === 'string' ? args['query'].trim() : '';
-      if (!query) return { content: 'Erreur : paramètre query manquant.', summary: 'requête vide' };
-      const k = typeof args['k'] === 'number' ? Math.min(Math.max(Math.trunc(args['k']), 1), 12) : 8;
-      const contentType = Array.isArray(args['content_type']) ? args['content_type'].filter((t): t is string => typeof t === 'string') : undefined;
-      const law = typeof args['law'] === 'string' && args['law'] ? args['law'] : undefined;
-      const passages = ctx.sources.add(await ctx.search({
-        query, user: ctx.user, k,
-        ...(contentType?.length || law ? { filters: { ...(contentType?.length ? { contentType } : {}), ...(law ? { law } : {}) } } : {}),
-      }));
-      return {
-        content: passages.length === 0 ? 'Aucun passage trouvé pour cette requête.' : passages.map(formatPassage).join('\n\n'),
-        summary: `${passages.length} passage(s) pour « ${query} »`,
-      };
-    }
+    case 'search_internal':
+      return runCorpusSearch('internal', args, ctx);
+    case 'search_legal':
+      return runCorpusSearch('legal', args, ctx);
     case 'load_skill': {
       const skill = typeof args['name'] === 'string' ? args['name'] : '';
       if (!isSkillName(skill)) {
@@ -122,8 +137,6 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
       ctx.loadedSkills.add(skill);
       return { content: `# Skill ${skill}\n${content}`, summary: `skill ${skill} chargé` };
     }
-    case 'get_cost_insights':
-      return { content: JSON.stringify(getCostInsights(), null, 2), summary: 'compteurs de coûts' };
     default:
       return { content: `Outil inconnu : ${name}.`, summary: `outil inconnu ${name}` };
   }

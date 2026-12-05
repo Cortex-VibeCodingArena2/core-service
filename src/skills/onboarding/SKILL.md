@@ -4,9 +4,9 @@ Quand l'utiliser — Accueillir une personne, expliquer son fonctionnement d'éq
 ## Démarche
 
 1. Reprends le poste, l'équipe et, si elle est connue, la date d'arrivée. Si le poste manque, utilise des jalons génériques et indique ce qu'il reste à adapter.
-2. Lance search_knowledge avec « fiche de poste [poste] [équipe] responsabilités objectifs période d'essai » et « parcours intégration [équipe] premier mois accès outils formations ».
-3. Lance search_knowledge avec « [équipe] qui valide dépenses congés livrables délégations comité » et « [processus] procédure demande accès support référent [équipe] ». Consulte en priorité les procédures et décisions en vigueur.
-4. Lance search_knowledge avec « [équipe] réunions récurrentes points équipe binôme intégration agenda » pour trouver les rituels et les relais. Vérifie la date, le périmètre et le rôle du contact.
+2. Lance search_internal avec « fiche de poste [poste] [équipe] responsabilités objectifs période d'essai » et « parcours intégration [équipe] premier mois accès outils formations ».
+3. Lance search_internal avec « [équipe] qui valide dépenses congés livrables délégations comité » et « [processus] procédure demande accès support référent [équipe] ». Consulte en priorité les procédures et décisions en vigueur.
+4. Lance search_internal avec « [équipe] réunions récurrentes points équipe binôme intégration agenda » pour trouver les rituels et les relais. Vérifie la date, le périmètre et le rôle du contact.
 5. Construis des jalons mesurables pour le poste. À J+30, vise une première contribution accompagnée. À J+60, propose une responsabilité de périmètre défini. À J+90, propose un bilan sur un résultat observable.
 6. Si une procédure ou une délégation est ambiguë, indique ce qui reste à confirmer et donne un canal professionnel pour obtenir la réponse.
 
@@ -37,7 +37,7 @@ Utilise ce gabarit et conserve les trois jalons.
 ## Sources
 
 Cite chaque affirmation factuelle avec l'étiquette du passage [Sn], juste après la phrase, y compris dans les cellules de tableau.
-Reprends les étiquettes fournies par search_knowledge. N'invente jamais de source. Pour un texte juridique, cite « Article N du RGPD [Sn] ».
+Reprends les étiquettes fournies par search_internal et search_legal. N'invente jamais de source. Pour un texte juridique, cite « Article N du RGPD [Sn] ».
 Si aucun passage pertinent n'est trouvé, dis-le et oriente vers le manager, le référent d'intégration ou les RH selon la question.
 
 ## Garde-fous

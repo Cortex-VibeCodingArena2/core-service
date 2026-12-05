@@ -5,12 +5,14 @@ import { HashEmbedder } from './embed.js';
 import { createSearchKnowledge } from './search.js';
 import { MemoryKnowledgeStore } from './store/memory.js';
 
-const [question = 'article 17', identity = 'visiteur'] = process.argv.slice(2);
+const [question = 'article 33 RGPD', identity = 'thomas'] = process.argv.slice(2);
 const users = {
-  visiteur: { id: 'visiteur', email: 'visiteur@externe.example', domain: 'externe.example' },
-  lea: { id: 'lea', email: 'lea@helios.example', domain: 'helios.example' },
+  thomas: { id: 'thomas', email: 'thomas@cortex-demo.fr', domain: 'cortex-demo.fr', role: 'tech' },
+  claire: { id: 'claire', email: 'claire@cortex-demo.fr', domain: 'cortex-demo.fr', role: 'finance' },
+  visiteur: { id: 'visiteur', email: 'visiteur@externe.example', domain: 'externe.example', role: 'externe' },
 };
-if (identity !== 'visiteur' && identity !== 'lea') throw new Error('Choisis visiteur ou lea.');
+if (!(identity in users)) throw new Error('Choisis thomas, claire ou visiteur.');
+const user = users[identity as keyof typeof users];
 
 const raw = JSON.parse(await readFile(new URL('../../fixtures/rag-documents.json', import.meta.url), 'utf8')) as unknown;
 const batch = ingestBatch.parse(raw);
@@ -18,7 +20,7 @@ const batch = ingestBatch.parse(raw);
 const store = new MemoryKnowledgeStore();
 const embedder = new HashEmbedder(384);
 await createIngestor(store, embedder)(parseEvents(batch.events), batch.deleted);
-const [best] = await createSearchKnowledge(store, embedder)({ query: question, user: users[identity] });
+const [best] = await createSearchKnowledge(store, embedder)({ query: question, user });
 if (!best) console.log('Aucun passage correspondant dans les documents accessibles.');
 else {
   console.log(best.excerpt);

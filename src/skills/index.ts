@@ -9,7 +9,7 @@ export const SKILLS = [
   { name: 'doc-drift', description: 'Détecter les documents obsolètes ou qui se contredisent, et dire lequel fait foi.' },
   { name: 'bus-factor', description: "Repérer les savoirs détenus par une seule personne, simuler son départ et préparer l'interview de transfert." },
   { name: 'conformite', description: "Croiser process et incidents internes avec le RGPD, l'AI Act et les fiches CNIL (conservation des données, violations, délais)." },
-  { name: 'tresorier', description: 'Analyser les coûts, la consommation de tokens, les économies du cache et les dérives budgétaires.' },
+  { name: 'tresorier', description: "Analyser la trésorerie de l'entreprise, les prévisions financières et les dérives de coûts (ex. dérive cloud)." },
   { name: 'planification', description: 'Détecter les tâches ou projets en double et suivre la charge des équipes.' },
 ] as const;
 

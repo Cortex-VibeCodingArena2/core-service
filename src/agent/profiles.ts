@@ -1,34 +1,41 @@
 import type { UserProfile } from './types.js';
 
-// Profils de démo (mock Helios Robotics). FACTICE : la gateway ne transmet que `x-user-id`.
-// En attendant un vrai profil (email dans le JWT ou appel à l'authentication-service),
-// l'en-tête optionnel `x-user-email` passe avant la table.
-export const DEMO_DOMAIN = 'helios-robotics.example';
+// Profils de démo alignés sur l'entreprise du front et le JWT émis par authentication-service.
+// La gateway transmet x-user-id, x-user-role et x-user-email issus du JWT vérifié.
+export const DEMO_DOMAIN = 'cortex-demo.fr';
 
 const demo = (id: string, name: string, local: string, role: string, team: string): UserProfile => ({
   id, name, role, team, email: `${local}@${DEMO_DOMAIN}`, domain: DEMO_DOMAIN,
 });
 
 export const DEMO_PROFILES: Record<string, UserProfile> = Object.fromEntries([
-  demo('camille', 'Camille Martin', 'camille.martin', 'Directrice générale', 'Direction'),
-  demo('thomas', 'Thomas Petit', 'thomas.petit', 'Responsable financier', 'Finance'),
-  demo('hugo', 'Hugo Bernard', 'hugo.bernard', 'Lead développeur paiement', 'Tech'),
-  demo('lea', 'Léa Dubois', 'lea.dubois', 'Déléguée à la protection des données (DPO)', 'Juridique'),
-  demo('sarah', 'Sarah Moreau', 'sarah.moreau', 'Responsable produit', 'Produit'),
-  demo('julien', 'Julien Roux', 'julien.roux', 'Responsable support', 'Support'),
-  demo('ines', 'Inès Garcia', 'ines.garcia', 'Responsable marketing', 'Marketing'),
-  demo('alex', 'Alex Laurent', 'alex.laurent', 'Développeur back-end (nouvel arrivant)', 'Tech'),
+  demo('alexandre', 'Alexandre', 'alexandre', 'direction', 'Direction'),
+  demo('claire', 'Claire', 'claire', 'finance', 'Finance'),
+  demo('thomas', 'Thomas', 'thomas', 'tech', 'Tech'),
+  demo('camille', 'Camille', 'camille', 'dpo', 'RH / Juridique'),
+  demo('marc', 'Marc Lefèvre', 'marc.lefevre', 'tech', 'Tech'),
 ].map((profile) => [profile.id, profile]));
 
-const EMAIL = /^[^\s@]+@([^\s@]+\.[^\s@]+)$/;
+const TEAM_BY_ROLE: Record<string, string> = {
+  direction: 'Direction',
+  finance: 'Finance',
+  tech: 'Tech',
+  dpo: 'RH / Juridique',
+};
 
-export function resolveProfile(userId: string, emailHeader?: string): UserProfile {
+const EMAIL = /^[^\s@]+@([^\s@]+\.[^\s@]+)$/;
+const ROLE = /^[a-zA-Z0-9_-]{1,64}$/;
+
+export function resolveProfile(userId: string, emailHeader?: string, roleHeader?: string): UserProfile {
   const base = DEMO_PROFILES[userId] ?? Object.values(DEMO_PROFILES).find((p) => p.email === emailHeader?.toLowerCase());
   const email = emailHeader?.trim().toLowerCase();
   const match = email ? EMAIL.exec(email) : null;
-  if (base && (!match || base.email === email)) return { ...base, id: userId };
+  const role = roleHeader && ROLE.test(roleHeader.trim()) ? roleHeader.trim().toLowerCase() : (base?.role ?? 'collaborateur');
+  const team = TEAM_BY_ROLE[role] ?? base?.team ?? 'inconnue';
+
+  if (base && (!match || base.email === email)) return { ...base, id: userId, role, team };
   if (match && email) {
-    return { id: userId, email, domain: match[1]!, name: email.split('@')[0]!, role: base?.role ?? 'Collaborateur', team: base?.team ?? 'inconnue' };
+    return { id: userId, email, domain: match[1]!, name: base?.name ?? email.split('@')[0]!, role, team };
   }
-  return { id: userId, email: `${userId}@${DEMO_DOMAIN}`, domain: DEMO_DOMAIN, name: userId, role: 'Collaborateur', team: 'inconnue' };
+  return { id: userId, email: `${userId}@${DEMO_DOMAIN}`, domain: DEMO_DOMAIN, name: base?.name ?? userId, role, team };
 }

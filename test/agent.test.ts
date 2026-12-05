@@ -11,13 +11,15 @@ import { answerCacheSize, clearAnswerCache, normalizeQuestion, onDocumentsChange
 import { getCostInsights, resetStats } from '../src/cache/stats.js';
 import { SKILLS } from '../src/skills/index.js';
 
-const alex = DEMO_PROFILES['alex']!;
-const user = { id: alex.id, email: alex.email, domain: alex.domain };
+const thomas = DEMO_PROFILES['thomas']!;
+const claire = DEMO_PROFILES['claire']!;
+const camille = DEMO_PROFILES['camille']!;
+const user = { id: thomas.id, email: thomas.email, domain: thomas.domain, role: thomas.role };
 
 const baseInput = (over: Partial<ContextInput> = {}): ContextInput => ({
   loadedSkills: [{ name: 'conformite', content: 'CONTENU-SKILL' }],
-  profile: alex,
-  passages: [{ id: 'S1', documentKey: 'legal:cnil:fiche-cv', title: 'Fiche CNIL', url: null, excerpt: 'EXTRAIT-PASSAGE', score: 1, contentType: 'regulation', author: null, timestamp: '2026-12-01T00:00:00.000Z', metadata: {} }],
+  profile: thomas,
+  passages: [{ id: 'S1', documentKey: 'legal:cnil:recrutement-cv', title: 'Fiche CNIL', url: null, excerpt: 'EXTRAIT-PASSAGE', score: 1, contentType: 'regulation', author: null, timestamp: '2026-12-01T00:00:00.000Z', metadata: {} }],
   history: [{ role: 'user', content: 'QUESTION-AVANT' }, { role: 'assistant', content: 'REPONSE-AVANT' }],
   userMessage: 'QUESTION-COURANTE',
   ...over,
@@ -41,7 +43,7 @@ describe('contexte', () => {
     const system = messages[0]!;
     assert.equal(system.role, 'system');
     assert.ok(system.content.startsWith(stablePrefix));
-    const order = ['Tu es Cortex', 'Skills disponibles', 'CONTENU-SKILL', alex.name, 'EXTRAIT-PASSAGE'].map((marker) => system.content.indexOf(marker));
+    const order = ['Tu es Cortex', 'Skills disponibles', 'CONTENU-SKILL', thomas.name, 'EXTRAIT-PASSAGE'].map((marker) => system.content.indexOf(marker));
     assert.ok(order.every((pos) => pos >= 0), 'tous les blocs sont présents');
     assert.deepEqual(order, [...order].sort((a, b) => a - b), 'blocs 1 à 5 dans l\'ordre');
     assert.deepEqual(messages.slice(1).map((m) => m.content), ['QUESTION-AVANT', 'REPONSE-AVANT', 'QUESTION-COURANTE']);
@@ -49,10 +51,10 @@ describe('contexte', () => {
 
   it('garde le même préfixe et la même clé de cache quand seuls l\'utilisateur et la question changent', () => {
     const a = assembleContext(baseInput());
-    const b = assembleContext(baseInput({ profile: DEMO_PROFILES['lea']!, userMessage: 'autre', passages: [], history: [] }));
+    const b = assembleContext(baseInput({ profile: camille, userMessage: 'autre', passages: [], history: [] }));
     assert.equal(a.stablePrefix, b.stablePrefix);
     assert.equal(a.promptCacheKey, b.promptCacheKey);
-    assert.ok(!a.stablePrefix.includes(alex.email), 'aucune donnée utilisateur dans le préfixe');
+    assert.ok(!a.stablePrefix.includes(thomas.email), 'aucune donnée utilisateur dans le préfixe');
   });
 
   it('résume l\'historique au-delà du seuil', () => {
@@ -85,18 +87,18 @@ describe('load_skill', () => {
   });
 });
 
-describe('faux RAG', () => {
-  it('applique le filtre de droits', async () => {
-    const asAlex = await fakeSearchKnowledge({ query: 'trésorerie cloud facture', user, k: 20 });
-    assert.ok(!asAlex.some((p) => p.documentKey === 'google:drive:mock-drive-tresorerie'), 'doc restreint invisible');
-    const thomas = DEMO_PROFILES['thomas']!;
-    const asThomas = await fakeSearchKnowledge({ query: 'trésorerie cloud facture', user: thomas, k: 20 });
-    assert.ok(asThomas.some((p) => p.documentKey === 'google:drive:mock-drive-tresorerie'));
+describe('faux RAG à 2 corpus et droits par rôle', () => {
+  it('applique le filtre de droits sur la trésorerie : Claire voit, Thomas bloqué', async () => {
+    const asThomas = await fakeSearchKnowledge({ query: 'trésorerie projection seuil 184 250', user, k: 20, filters: { corpus: 'internal' } });
+    assert.ok(!asThomas.some((p) => p.documentKey === 'google:google_drive:doc-tresorerie-t1'), 'doc trésorerie invisible pour tech');
+    const asClaire = await fakeSearchKnowledge({ query: 'trésorerie projection seuil 184 250', user: claire, k: 20, filters: { corpus: 'internal' } });
+    assert.ok(asClaire.some((p) => p.documentKey === 'google:google_drive:doc-tresorerie-t1'));
   });
 
-  it('trouve la fiche CNIL pour la conservation des CV', async () => {
-    const hits = await fakeSearchKnowledge({ query: 'Combien de temps on garde les CV ?', user });
-    assert.ok(hits.some((p) => p.documentKey === 'legal:cnil:fiche-cv'));
+  it('sépare le corpus juridique (public) du corpus interne', async () => {
+    const legalHits = await fakeSearchKnowledge({ query: 'Combien de temps on garde les CV ?', user, filters: { corpus: 'legal' } });
+    assert.ok(legalHits.some((p) => p.documentKey === 'legal:cnil:recrutement-cv'));
+    assert.ok(legalHits.every((p) => p.contentType === 'regulation'));
   });
 });
 
@@ -110,7 +112,7 @@ describe('cache de réponses', () => {
 
   it('sert la question reposée depuis le cache, puis l\'invalide quand un document cité change', async () => {
     const llm = createFakeLlm();
-    const ask = (message: string, profile = alex) => collect(runAgent({ message, history: [], skills: [], profile, llm, search: fakeSearchKnowledge }));
+    const ask = (message: string, profile = thomas) => collect(runAgent({ message, history: [], skills: [], profile, llm, search: fakeSearchKnowledge }));
 
     const first = await ask('Combien de temps on garde les CV ?');
     assert.equal(first.done.cached, false);
@@ -124,8 +126,8 @@ describe('cache de réponses', () => {
     assert.equal(third.done.cached, true);
     assert.equal(third.text, first.done.answer);
 
-    const otherUser = await ask('Combien de temps on garde les CV ?', DEMO_PROFILES['lea']!);
-    assert.equal(otherUser.done.cached, false, 'autres droits : autre entrée');
+    const otherRole = await ask('Combien de temps on garde les CV ?', camille);
+    assert.equal(otherRole.done.cached, false, 'autre rôle : autre entrée');
 
     const insights = getCostInsights();
     assert.equal(insights.requests.answeredFromCache, 1);
@@ -144,16 +146,16 @@ describe('cache de réponses', () => {
 describe('boucle', () => {
   beforeEach(() => { clearAnswerCache(); resetStats(); });
 
-  it('exécute les outils demandés puis s\'arrête sur une réponse', async () => {
+  it('exécute search_legal et search_internal puis s\'arrête sur une réponse', async () => {
     const requests: LlmRequest[] = [];
     const script: LlmChunk[][] = [
-      [{ type: 'tool_calls', calls: [{ id: 'c1', type: 'function', function: { name: 'search_knowledge', arguments: '{"query":"article 33 RGPD violation","law":"RGPD"}' } }] }, { type: 'usage', usage: { promptTokens: 100, completionTokens: 5, cachedTokens: 64 } }],
-      [{ type: 'text', text: 'Notifier sous 72 h ' }, { type: 'text', text: '[S9].' }, { type: 'usage', usage: { promptTokens: 200, completionTokens: 9, cachedTokens: 128 } }],
+      [{ type: 'tool_calls', calls: [{ id: 'c1', type: 'function', function: { name: 'search_legal', arguments: '{"query":"article 33 RGPD violation","law":"RGPD"}' } }] }, { type: 'usage', usage: { promptTokens: 100, completionTokens: 5, cachedTokens: 64 } }],
+      [{ type: 'text', text: 'Notifier sous 72 h ' }, { type: 'text', text: '[S2].' }, { type: 'usage', usage: { promptTokens: 200, completionTokens: 9, cachedTokens: 128 } }],
     ];
     const llm: LlmClient = { async *stream(request) { requests.push(structuredClone({ ...request, signal: undefined })); yield* script[requests.length - 1]!; } };
-    const { done, all } = await collect(runAgent({ message: 'Quel délai pour une violation ?', history: [], skills: [], profile: alex, llm, search: fakeSearchKnowledge }));
+    const { done, all } = await collect(runAgent({ message: 'Quel délai pour une violation ?', history: [], skills: [], profile: thomas, llm, search: fakeSearchKnowledge }));
     assert.equal(requests.length, 2);
-    assert.ok(all.some((e) => e.type === 'tool' && e.name === 'search_knowledge'));
+    assert.ok(all.some((e) => e.type === 'tool' && e.name === 'search_legal'));
     const toolMessage = requests[1]!.messages.at(-1)!;
     assert.equal(toolMessage.role, 'tool');
     assert.equal(requests[0]!.promptCacheKey, requests[1]!.promptCacheKey);

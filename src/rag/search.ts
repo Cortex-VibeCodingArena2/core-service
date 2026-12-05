@@ -13,15 +13,24 @@ export type SearchInput = {
 export type SearchKnowledge = (input: SearchInput) => Promise<Passage[]>;
 
 /**
- * Recherche hybride (vectorielle + plein texte, fusion RRF), filtrée par droits dans la requête.
- * Fourni à l'agent (outil search_knowledge).
+ * Recherche hybride (vectorielle + plein texte, fusion RRF) sur un seul moteur à 2 corpus (`internal` et `legal`).
+ * Le filtre de droits (rôle + document) s'applique dans la requête sur le corpus interne ; le corpus juridique est public.
  */
-export function createSearchKnowledge(store: KnowledgeStore, embedder: Embedder): SearchKnowledge {
+export function createSearchKnowledge(store: KnowledgeStore, embedder: Embedder, configuredMinSimilarity = 0.25): SearchKnowledge {
+  const minSimilarity = embedder.model === 'hash' ? 0.01 : configuredMinSimilarity;
   return async ({ query, user, k = 8, filters }) => {
     const text = query.trim();
     if (!text) return [];
     const embedding = await embedder.embedQuery(text);
-    return store.search({ text, embedding, user, k: Math.min(Math.max(1, k), 50), filters });
+    return store.search({
+      text,
+      embedding,
+      embeddingModel: embedder.model,
+      minSimilarity,
+      user,
+      k: Math.min(Math.max(1, k), 50),
+      filters,
+    });
   };
 }
 

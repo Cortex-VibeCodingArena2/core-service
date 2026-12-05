@@ -1,20 +1,18 @@
 import { normalizeQuestion } from '../cache/answers.js';
-import { FAKE_PASSAGES } from './fake-rag-data.js';
+import { FAKE_PASSAGES, type FakeDoc } from './fake-rag-data.js';
 import type { Passage, SearchInput, UserIdentity } from './types.js';
 
-// FACTICE : remplace `searchKnowledge()` (src/rag/search.ts) tant que le RAG n'est pas prêt.
-// Même signature, même filtre de droits que la requête SQL du README, classement par mots-clés.
-
-type FakeDoc = (typeof FAKE_PASSAGES)[number];
-
 function canRead(doc: FakeDoc, user: UserIdentity): boolean {
-  if (doc.visibility === 'public') return true;
+  if (doc.contentType === 'regulation' || doc.visibility === 'public') return true;
   const authorDomain = doc.author?.split('@')[1]?.toLowerCase();
+  const role = (user.role ?? '').trim().toLowerCase();
   if (doc.visibility === 'domain' && authorDomain === user.domain.toLowerCase()) return true;
-  return doc.readEmails.map((e) => e.toLowerCase()).includes(user.email.toLowerCase());
+  if (user.email && doc.readEmails.map((e) => e.toLowerCase()).includes(user.email.toLowerCase())) return true;
+  if (user.id && doc.readUsers.includes(user.id)) return true;
+  if (role && doc.readRoles.map((r) => r.toLowerCase()).includes(role)) return true;
+  return false;
 }
 
-// Racine grossière : les 5 premières lettres suffisent pour rapprocher « conserve » et « conservation ».
 const stem = (word: string) => (word.length > 5 ? word.slice(0, 5) : word);
 
 function score(doc: FakeDoc, terms: string[]): number {
@@ -32,8 +30,10 @@ function score(doc: FakeDoc, terms: string[]): number {
 
 export async function fakeSearchKnowledge(input: SearchInput): Promise<Passage[]> {
   const terms = [...new Set(normalizeQuestion(input.query).split(' ').filter((t) => t.length > 1).map(stem))];
-  const { contentType, law, connector } = input.filters ?? {};
+  const { corpus, contentType, law, connector } = input.filters ?? {};
   return FAKE_PASSAGES
+    .filter((doc) => corpus !== 'legal' || doc.contentType === 'regulation')
+    .filter((doc) => corpus !== 'internal' || doc.contentType !== 'regulation')
     .filter((doc) => canRead(doc, input.user))
     .filter((doc) => !contentType?.length || contentType.includes(doc.contentType))
     .filter((doc) => !law || String(doc.metadata['law'] ?? '').toLowerCase() === law.toLowerCase())
@@ -43,7 +43,7 @@ export async function fakeSearchKnowledge(input: SearchInput): Promise<Passage[]
     .sort((a, b) => b.score - a.score)
     .slice(0, input.k ?? 8)
     .map(({ doc, score: value }): Passage => {
-      const { visibility: _visibility, readEmails: _readEmails, ...passage } = doc;
+      const { visibility: _visibility, readEmails: _readEmails, readRoles: _readRoles, readUsers: _readUsers, ...passage } = doc;
       return { ...passage, score: value };
     });
 }

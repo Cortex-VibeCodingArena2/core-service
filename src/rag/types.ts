@@ -1,9 +1,12 @@
 import type { ContentType, Visibility } from '../ingest/contract.js';
 
+export type Corpus = 'internal' | 'legal';
+
 export type Grant = {
   visibility: Visibility;
   read_emails: string[];
   read_users: string[];
+  read_roles: string[];
   observedAt?: string;
 };
 
@@ -20,6 +23,7 @@ export type StoredDocument = {
   authorEmail: string | null;
   timestamp: string;
   contentHash: string;
+  embeddingModel: string;
   /** Droits par utilisateur propriétaire (un même Doc Google arrive une fois par utilisateur). */
   grants: Record<string, Grant>;
   metadata: Record<string, unknown>;
@@ -27,9 +31,9 @@ export type StoredDocument = {
 
 export type ChunkInput = { position: number; text: string; embedding: number[] };
 
-export type SearchUser = { id: string; email: string; domain: string };
+export type SearchUser = { id: string; email: string; domain: string; role?: string };
 
-export type SearchFilters = { connector?: string; contentType?: string[]; law?: string };
+export type SearchFilters = { corpus?: Corpus; connector?: string; contentType?: string[]; law?: string };
 
 export type Passage = {
   documentKey: string;
@@ -46,6 +50,8 @@ export type Passage = {
 export type SearchQuery = {
   text: string;
   embedding: number[];
+  embeddingModel: string;
+  minSimilarity: number;
   user: SearchUser;
   k: number;
   filters?: SearchFilters;
@@ -60,6 +66,7 @@ export interface KnowledgeStore {
   saveDocument(doc: StoredDocument, chunks: ChunkInput[] | null): Promise<void>;
   deleteDocument(documentKey: string): Promise<boolean>;
   search(query: SearchQuery): Promise<Passage[]>;
+  listDocuments?(filters?: { corpus?: Corpus }): Promise<StoredDocument[]>;
   stats(): Promise<KnowledgeStats>;
   ping(): Promise<void>;
   close(): Promise<void>;
@@ -70,21 +77,25 @@ export function effectiveAccess(grants: Record<string, Grant>) {
   const all = Object.values(grants);
   const rank: Record<Visibility, number> = { private: 0, restricted: 1, domain: 2, public: 3 };
   const visibility = all.reduce<Visibility>((best, g) => (rank[g.visibility] > rank[best] ? g.visibility : best), 'private');
-  const lower = (xs: string[]) => xs.map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const lower = (xs: string[] | undefined) => (xs ?? []).map((x) => x.trim().toLowerCase()).filter(Boolean);
   return {
     visibility,
     readEmails: [...new Set(all.flatMap((g) => lower(g.read_emails)))].sort(),
-    readUsers: [...new Set(all.flatMap((g) => g.read_users.filter(Boolean)))].sort(),
+    readUsers: [...new Set(all.flatMap((g) => (g.read_users ?? []).filter(Boolean)))].sort(),
+    readRoles: [...new Set(all.flatMap((g) => lower(g.read_roles)))].sort(),
   };
 }
 
 /** Même règle que le WHERE SQL : utilisée par le store mémoire et les tests. */
 export function canRead(doc: StoredDocument, user: SearchUser) {
+  if (doc.contentType === 'regulation') return true;
   const access = effectiveAccess(doc.grants);
   const email = user.email.trim().toLowerCase();
   const domain = user.domain.trim().toLowerCase();
+  const role = (user.role ?? '').trim().toLowerCase();
   return access.visibility === 'public'
     || (access.visibility === 'domain' && !!domain && (doc.authorEmail ?? '').toLowerCase().split('@')[1] === domain)
     || (!!email && access.readEmails.includes(email))
-    || (!!user.id && access.readUsers.includes(user.id));
+    || (!!user.id && access.readUsers.includes(user.id))
+    || (!!role && access.readRoles.includes(role));
 }

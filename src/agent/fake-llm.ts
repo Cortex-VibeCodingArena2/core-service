@@ -9,11 +9,11 @@ import type { ChatMessage, LlmChunk, LlmClient, LlmRequest, ToolCall } from './t
 
 const SKILL_HINTS: [RegExp, string][] = [
   [/\b(cv|rgpd|cnil|conserv|violation|donnees personnelles|ai act|conformit)/, 'conformite'],
-  [/\b(token|cout|tresor|depense|facture|cache)/, 'tresorier'],
+  [/\b(tresor|seuil|projection|disponible|cloud|facture|depense)/, 'tresorier'],
   [/\b(budget|contradi|obsolet|a jour|fait foi)/, 'doc-drift'],
-  [/\b(bus factor|depart|seul a|quitte|transfert|hugo)/, 'bus-factor'],
-  [/\b(doublon|double|charge|planning|landing)/, 'planification'],
-  [/\b(arrivee|nouvel|onboarding|integration|qui decide|comment on)/, 'onboarding'],
+  [/\b(bus factor|depart|seul a|quitte|transfert|marc|sepa)/, 'bus-factor'],
+  [/\b(doublon|double|charge|planning|tech-042)/, 'planification'],
+  [/\b(arrivee|nouvel|onboarding|integration|qui decide|comment on|deploie)/, 'onboarding'],
 ];
 
 const fold = (text: string) => text.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');

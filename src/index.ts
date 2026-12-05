@@ -1,4 +1,5 @@
 import { serve } from '@hono/node-server';
+import { createChallenger, resolveChallengerProvider } from './agent/challenger.js';
 import { createLlm, resolveProvider } from './agent/llm.js';
 import { resolveSearchKnowledge } from './agent/rag.js';
 import { createApp } from './app.js';
@@ -35,18 +36,23 @@ if (env.RAG_MODE === 'real' && embedder instanceof E5Embedder) {
     (error) => console.error('embedding model failed to load (run `npm run models:download`)', error),
   );
 }
-setSearchKnowledge(createSearchKnowledge(store, embedder));
+setSearchKnowledge(createSearchKnowledge(store, embedder, env.EMBEDDING_MIN_SIMILARITY));
 
 let draining = false;
 const app = createApp({
   internalToken: env.INTERNAL_TOKEN,
   store,
   ingest: createIngestor(store, embedder),
-  agent: { llm: createLlm(env), search: await resolveSearchKnowledge(env.RAG_MODE) },
+  agent: {
+    llm: createLlm(env),
+    search: await resolveSearchKnowledge(env.RAG_MODE),
+    challenger: createChallenger(env),
+    store,
+  },
   isDraining: () => draining,
 });
 const server = serve({ fetch: app.fetch, hostname: '0.0.0.0', port: env.PORT });
-console.info(`core-service listening on :${env.PORT} (store=${env.STORE}, LLM ${resolveProvider(env)} ${env.LLM_MODEL}, RAG ${env.RAG_MODE})`);
+console.info(`core-service listening on :${env.PORT} (store=${env.STORE}, LLM ${resolveProvider(env)} ${env.LLM_MODEL}, Challenger ${resolveChallengerProvider(env)}, RAG ${env.RAG_MODE})`);
 
 function shutdown() {
   if (draining) return;

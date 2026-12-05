@@ -33,6 +33,7 @@ const grantOf = (e: CanonicalEvent): Grant => ({
   visibility: e.permissions.visibility,
   read_emails: [...new Set(e.permissions.read_emails.map((x) => x.trim().toLowerCase()).filter(Boolean))].sort(),
   read_users: [...new Set(e.permissions.read_users.filter(Boolean))].sort(),
+  read_roles: [...new Set(e.permissions.read_roles.map((x) => x.trim().toLowerCase()).filter(Boolean))].sort(),
   observedAt: e.ingested_at,
 });
 
@@ -43,11 +44,15 @@ function grantsEqual(a: Record<string, Grant>, b: Record<string, Grant>): boolea
   return keysA.every((k) => {
     const ga = a[k]!;
     const gb = b[k]!;
+    const ra = ga.read_roles ?? [];
+    const rb = gb.read_roles ?? [];
     return ga.visibility === gb.visibility
       && ga.read_emails.length === gb.read_emails.length
       && ga.read_users.length === gb.read_users.length
+      && ra.length === rb.length
       && ga.read_emails.every((v, i) => v === gb.read_emails[i])
-      && ga.read_users.every((v, i) => v === gb.read_users[i]);
+      && ga.read_users.every((v, i) => v === gb.read_users[i])
+      && ra.every((v, i) => v === rb[i]);
   });
 }
 
@@ -121,6 +126,7 @@ export function createIngestor(store: KnowledgeStore, embedder: Embedder) {
           authorEmail: e.author.email?.toLowerCase() ?? null,
           timestamp: e.timestamp,
           contentHash: hash,
+          embeddingModel: embedder.model,
           grants,
           metadata: e.metadata,
         };
