@@ -11,6 +11,7 @@ export const SKILLS = [
   { name: 'conformite', description: "Croiser process et incidents internes avec le RGPD, l'AI Act et les fiches CNIL (conservation des données, violations, délais)." },
   { name: 'tresorier', description: "Analyser la trésorerie de l'entreprise, les prévisions financières et les dérives de coûts (ex. dérive cloud)." },
   { name: 'planification', description: 'Détecter les tâches ou projets en double et suivre la charge des équipes.' },
+  { name: 'verification', description: "Vérifier ses propres affirmations sur les sources internes et juridiques, relever les contradictions et indiquer le niveau de confiance." },
 ] as const;
 
 export type SkillName = (typeof SKILLS)[number]['name'];

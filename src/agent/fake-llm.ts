@@ -28,8 +28,13 @@ function pickSkill(question: string): string | undefined {
 function passagesIn(text: string): { id: string; title: string; excerpt: string }[] {
   const found: { id: string; title: string; excerpt: string }[] = [];
   for (const block of text.split(/\n(?=\[S\d+\] )/)) {
-    const match = /^\[(S\d+)\] ([^|\n]*)[^\n]*\n([\s\S]*)$/.exec(block.trim());
-    if (match) found.push({ id: match[1]!, title: match[2]!.trim(), excerpt: match[3]!.trim().split('\n\n')[0]!.replace(/\s+/g, ' ') });
+    const trimmed = block.trim();
+    const prefix = /^\[(S\d+)\] /.exec(trimmed);
+    const lineEnd = trimmed.indexOf('\n');
+    if (!prefix || lineEnd < 0) continue;
+    const title = trimmed.slice(prefix[0].length, lineEnd).split('|', 1)[0]!.trim();
+    const excerpt = trimmed.slice(lineEnd + 1).trim().split('\n\n', 1)[0]!.replace(/\s+/g, ' ');
+    found.push({ id: prefix[1]!, title, excerpt });
   }
   return found;
 }

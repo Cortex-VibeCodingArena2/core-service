@@ -1,3 +1,12 @@
+import { DEMO_PROFILES } from './profiles.js';
+
+const escapeHtml = (value: string) =>
+  value.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch] ?? ch));
+
+const USER_OPTIONS = Object.values(DEMO_PROFILES)
+  .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} — ${escapeHtml(p.team)}</option>`)
+  .join('');
+
 // Page de démo locale (GET /demo, désactivée si NODE_ENV=production) : discuter avec l'agent,
 // voir les outils appelés, les sources citées et les compteurs du cache. Le vrai front est ailleurs.
 export const DEMO_PAGE = String.raw`<!DOCTYPE html>
@@ -40,9 +49,7 @@ export const DEMO_PAGE = String.raw`<!DOCTYPE html>
     <div id="log"></div>
     <form id="f">
       <select id="user" title="Utilisateur (x-user-id)">
-        <option value="thomas">Thomas — Tech</option><option value="claire">Claire — Finance</option>
-        <option value="alexandre">Alexandre — Direction</option><option value="camille">Camille — RH / DPO</option>
-        <option value="marc">Marc Lefèvre — Paiement SEPA</option>
+        ${USER_OPTIONS}
       </select>
       <input id="q" placeholder="Pose une question…" autocomplete="off" required>
       <button id="send">Envoyer</button>

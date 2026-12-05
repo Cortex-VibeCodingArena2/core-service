@@ -5,7 +5,6 @@ import { fakeSearchKnowledge } from '../src/agent/fake-rag.js';
 import { createFakeLlm } from '../src/agent/fake-llm.js';
 import { runAgent, type AgentEvent } from '../src/agent/loop.js';
 import { DEMO_PROFILES } from '../src/agent/profiles.js';
-import { createFakeChallenger } from '../src/agent/challenger.js';
 import { SourceRegistry, runTool } from '../src/agent/tools.js';
 import type { LlmChunk, LlmClient, LlmRequest } from '../src/agent/types.js';
 import { answerCacheSize, clearAnswerCache, normalizeQuestion, onDocumentsChanged } from '../src/cache/answers.js';
@@ -69,8 +68,8 @@ describe('contexte', () => {
 describe('load_skill', () => {
   const ctx = () => ({ user, search: fakeSearchKnowledge, sources: new SourceRegistry(), loadedSkills: new Set<string>() });
 
-  it('charge chacun des 6 SKILL.md, qui exigent de citer les sources', async () => {
-    assert.equal(SKILLS.length, 6);
+  it('charge chacun des 7 SKILL.md, qui exigent de citer les sources', async () => {
+    assert.equal(SKILLS.length, 7);
     for (const skill of SKILLS) {
       const c = ctx();
       const result = await runTool('load_skill', JSON.stringify({ name: skill.name }), c);
@@ -85,6 +84,28 @@ describe('load_skill', () => {
     assert.match((await runTool('load_skill', '{"name":"pirate"}', c)).content, /Skill inconnu/);
     await runTool('load_skill', '{"name":"tresorier"}', c);
     assert.match((await runTool('load_skill', '{"name":"tresorier"}', c)).content, /déjà chargé/);
+  });
+});
+
+describe('search_processes', () => {
+  const ctx = () => ({ user, search: fakeSearchKnowledge, sources: new SourceRegistry(), loadedSkills: new Set<string>() });
+
+  it('transmet la requête normalisée et renvoie la fiche du processus', async () => {
+    const queries: string[] = [];
+    const result = await runTool('search_processes', '{"query":"  Comment préparer un devis ?  "}', {
+      ...ctx(),
+      processes: async (query) => {
+        queries.push(query);
+        return '## Préparation des devis\n1. Chiffrer la prestation.';
+      },
+    });
+    assert.deepEqual(queries, ['Comment préparer un devis ?']);
+    assert.equal(result.content, '## Préparation des devis\n1. Chiffrer la prestation.');
+  });
+
+  it('signale une requête vide ou un catalogue indisponible', async () => {
+    assert.match((await runTool('search_processes', '{"query":" "}', ctx())).content, /paramètre query manquant/);
+    assert.match((await runTool('search_processes', '{"query":"devis"}', ctx())).content, /Aucun processus enregistré/);
   });
 });
 
@@ -165,7 +186,7 @@ describe('boucle', () => {
   });
 });
 
-describe('sources et Challenger factice', () => {
+describe('sources', () => {
   const passage = (key: string) => ({
     documentKey: key, title: key, url: null, excerpt: 'texte', score: 1, contentType: 'doc', author: null,
     timestamp: '2026-12-01T00:00:00.000Z', metadata: {},
@@ -176,16 +197,6 @@ describe('sources et Challenger factice', () => {
     registry.add([passage('a'), passage('b')]);
     assert.deepEqual(registry.cited('Rien trouvé dans les documents accessibles.'), []);
     assert.deepEqual(registry.cited('Voir [S2].').map((p) => p.documentKey), ['b']);
-  });
-
-  it("n'escalade pas une réponse du chat qui dit ne rien avoir trouvé", async () => {
-    const verdict = await createFakeChallenger().verify({
-      question: "Que s'est-il passé sur l'export RGPD ?",
-      answer: 'Aucun document interne ne mentionne une fuite ou une violation de données.',
-      sources: [], internalPassages: [], legalPassages: [],
-    });
-    assert.notEqual(verdict.status, 'contradiction');
-    assert.equal(verdict.escalateToDpo, false);
   });
 });
 

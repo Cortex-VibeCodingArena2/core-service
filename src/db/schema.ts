@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
-import { customType, index, integer, jsonb, pgTable, text, timestamp, uuid, vector } from 'drizzle-orm/pg-core';
+import { customType, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid, vector } from 'drizzle-orm/pg-core';
+import type { ProcessRecord, ProcessRule, ProcessScope } from '../governance/types.js';
 
 const tsvector = customType<{ data: string }>({ dataType: () => 'tsvector' });
 
@@ -48,20 +49,42 @@ export const chunks = pgTable('chunks', {
 
 export const processes = pgTable('processes', {
   id: text('id').primaryKey(),
+  parentId: text('parent_id'),
   title: text('title').notNull(),
   department: text('department').notNull(),
   summary: text('summary').notNull(),
+  trigger: text('trigger'),
   owner: text('owner').notNull(),
   status: text('status').notNull(),
+  version: integer('version').notNull().default(0),
   sourceKind: text('source_kind').notNull(),
   sourceLabel: text('source_label').notNull(),
+  sourceDocumentKey: text('source_document_key'),
   steps: jsonb('steps').$type<string[]>().notNull(),
-  rules: jsonb('rules').$type<Array<{ id: string; text: string; severity: 'critical' | 'warning' }>>().notNull(),
+  rules: jsonb('rules').$type<ProcessRule[]>().notNull(),
+  appliesTo: jsonb('applies_to').$type<ProcessScope>().notNull()
+    .default(sql`'{"description":"","keywords":[],"sources":[]}'::jsonb`),
+  calls: text('calls').array().notNull().default(sql`'{}'::text[]`),
   targetRoles: text('target_roles').array().notNull().default(sql`'{}'::text[]`),
   validatedAt: text('validated_at'),
   validatedBy: text('validated_by'),
+  rejectedAt: text('rejected_at'),
+  rejectedBy: text('rejected_by'),
+  rejectionReason: text('rejection_reason'),
   updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
-});
+}, (t) => [
+  index('processes_parent_id_idx').on(t.parentId),
+]);
+
+export const processVersions = pgTable('process_versions', {
+  processId: text('process_id').notNull().references(() => processes.id, { onDelete: 'cascade' }),
+  version: integer('version').notNull(),
+  snapshot: jsonb('snapshot').$type<ProcessRecord>().notNull(),
+  validatedAt: timestamp('validated_at', { withTimezone: true, mode: 'string' }).notNull(),
+  validatedBy: text('validated_by').notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.processId, t.version] }),
+]);
 
 export const alerts = pgTable('alerts', {
   id: text('id').primaryKey(),
@@ -78,6 +101,8 @@ export const alerts = pgTable('alerts', {
   legalReference: text('legal_reference'),
   rawExcerpt: text('raw_excerpt').notNull(),
   targetRoles: text('target_roles').array().notNull().default(sql`'{}'::text[]`),
+  recipients: text('recipients').array().notNull().default(sql`'{}'::text[]`),
+  readBy: text('read_by').array().notNull().default(sql`'{}'::text[]`),
   aiSummary: jsonb('ai_summary').$type<{
     summary: string;
     impact: string;
@@ -89,4 +114,14 @@ export const alerts = pgTable('alerts', {
 }, (t) => [
   index('alerts_kind_idx').on(t.kind),
   index('alerts_status_idx').on(t.status),
+  index('alerts_recipients_idx').using('gin', t.recipients),
 ]);
+
+export const orgMembers = pgTable('org_members', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  email: text('email').notNull(),
+  role: text('role').notNull(),
+  department: text('department').notNull(),
+  managerId: text('manager_id'),
+});

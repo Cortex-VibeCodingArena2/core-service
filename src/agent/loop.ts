@@ -3,7 +3,7 @@ import { recordChatRequest, recordLlmUsage } from '../cache/stats.js';
 import { isSkillName, loadSkillContent } from '../skills/index.js';
 import { assembleContext, type HistoryMessage, type NumberedPassage } from './context.js';
 import { SourceRegistry, TOOL_DEFS, runTool } from './tools.js';
-import type { ChatMessage, LlmClient, SearchKnowledge, ToolCall, Usage, UserProfile } from './types.js';
+import type { ChatMessage, LlmClient, LookupProcesses, SearchKnowledge, ToolCall, Usage, UserProfile } from './types.js';
 
 // Boucle unique de l'agent : un appel au modèle, les outils qu'il demande, et on recommence
 // jusqu'à une réponse sans appel d'outil (au plus MAX_TOOL_ROUNDS tours).
@@ -32,6 +32,7 @@ export type AgentInput = {
   profile: UserProfile;
   llm: LlmClient;
   search: SearchKnowledge;
+  processes?: LookupProcesses;
   signal?: AbortSignal;
 };
 
@@ -115,7 +116,7 @@ export async function* runAgent(input: AgentInput): AsyncGenerator<AgentEvent> {
 
     messages.push({ role: 'assistant', content: text, tool_calls: calls });
     for (const call of calls) {
-      const result = await runTool(call.function.name, call.function.arguments, { user, search: input.search, sources, loadedSkills });
+      const result = await runTool(call.function.name, call.function.arguments, { user, search: input.search, processes: input.processes, sources, loadedSkills });
       yield { type: 'tool', name: call.function.name, arguments: call.function.arguments, summary: result.summary };
       messages.push({ role: 'tool', tool_call_id: call.id, name: call.function.name, content: result.content });
     }

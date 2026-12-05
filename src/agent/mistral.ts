@@ -67,7 +67,7 @@ export function createMistralClient({
     async *stream(request): AsyncGenerator<LlmChunk> {
       const timeout = AbortSignal.timeout(timeoutMs);
       const signal = request.signal ? AbortSignal.any([timeout, request.signal]) : timeout;
-      const response = await fetchImpl(`${baseUrl.replace(/\/+$/, '')}/chat/completions`, {
+      const response = await fetchImpl(`${baseUrl.replace(/([^/])\/+$/, '$1')}/chat/completions`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${apiKey}`,

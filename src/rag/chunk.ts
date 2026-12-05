@@ -13,7 +13,7 @@ const REGULATION_MAX = 2_000;
 const REGULATION_TARGET = 1_500;
 
 /** À incrémenter à chaque changement de découpage : force la réindexation (hash différent). */
-export const CHUNKER_VERSION = 2;
+export const CHUNKER_VERSION = 3;
 
 const normalize = (text: string) => text.replace(/\r\n?/g, '\n').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
 
@@ -36,7 +36,7 @@ export function splitParagraphs(text: string, target: number, overlap: number): 
 }
 
 function hardSplit(p: string, target: number): string[] {
-  const sentences = p.match(/[^.!?]+[.!?]+[\s]*|[^.!?]+$/g) ?? [p];
+  const sentences = p.match(/[^.!?]*[.!?]+\s*|[^.!?]+/g) ?? [p];
   const out: string[] = [];
   let cur = '';
   for (const s of sentences) {
