@@ -40,13 +40,18 @@ const CONTENTION_5ANS_CV = /\b5\s*ans\b/i;
 export function createFakeChallenger(): ChallengerClient {
   return {
     async verify({ question, answer, sources, legalPassages, internalPassages }): Promise<ChallengeVerdict> {
-      const text = `${question}\n${answer}`;
-      const folded = text.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
+      const fold = (s: string) => s.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
+      const folded = fold(`${question}\n${answer}`);
+      // L'alerte grave du Challenger factice exige une preuve : un document interne, ou le texte soumis lui-même
+      // quand on vérifie une déclaration (POST /challenge, où question = texte). Une réponse du chat qui dit
+      // « aucune fuite trouvée » ne doit pas déclencher d'escalade.
+      const submitted = question === answer ? answer : '';
+      const evidence = fold([submitted, ...internalPassages.map((p) => `${p.title ?? ''} ${p.excerpt}`)].join('\n'));
       const hasSevere = SEVERE_RGPD.test(folded) && /rgpd|cnil|incident|donnees|iban|injection/.test(folded);
       const hasCvContradiction = CONTENTION_5ANS_CV.test(folded) && /cv|candidat/.test(folded)
         && legalPassages.some((p) => /2\s*ans/i.test(p.excerpt));
 
-      if (hasSevere && /fuite|iban|injection|quarantaine|violation/.test(folded)) {
+      if (hasSevere && /fuite|iban|injection|quarantaine|violation/.test(evidence)) {
         const art = legalPassages.find((p) => p.metadata['law'] === 'RGPD')
           ? `Article ${String(legalPassages.find((p) => p.metadata['law'] === 'RGPD')!.metadata['article'] ?? '33')} du RGPD`
           : 'Article 33 du RGPD';
@@ -75,7 +80,8 @@ export function createFakeChallenger(): ChallengerClient {
         };
       }
 
-      if (sources.length === 0 && internalPassages.length === 0 && legalPassages.length === 0) {
+      // Sans source citée, rien n'est vérifié : jamais « confirmé sur 0 source ».
+      if (sources.length === 0) {
         return {
           status: 'non_verifiable',
           severity: 'info',
