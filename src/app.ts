@@ -20,10 +20,12 @@ function sameSecret(a: string | undefined, b: string) {
 export function createApp({ internalToken, isDraining = () => false, agent }: Deps) {
   const app = new Hono();
 
-  app.use(secureHeaders({
+  const secure = secureHeaders({
     contentSecurityPolicy: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] },
     referrerPolicy: 'no-referrer',
-  }));
+  });
+  // /demo pose sa propre CSP (script inline) ; toutes les autres routes gardent la CSP stricte.
+  app.use((c, next) => (c.req.path === '/demo' ? next() : secure(c, next)));
 
   app.get('/healthz', (c) => c.json({ status: 'ok' }));
   // TODO (RAG) : tester PostgreSQL ici quand src/db/ existera.

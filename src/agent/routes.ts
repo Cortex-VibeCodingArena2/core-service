@@ -3,6 +3,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
 import { getCostInsights } from '../cache/stats.js';
+import { DEMO_PAGE } from './demo-page.js';
 import { runAgent } from './loop.js';
 import { resolveProfile } from './profiles.js';
 import type { LlmClient, SearchKnowledge } from './types.js';
@@ -58,5 +59,13 @@ export function agentRoutes(deps: AgentDeps) {
   });
 
   app.get('/insights/costs', (c) => c.json(getCostInsights()));
+
+  // Page de démo locale : jamais en production (le core n'est joignable que via la gateway).
+  if (process.env['NODE_ENV'] !== 'production') {
+    app.get('/demo', (c) => {
+      c.header('Content-Security-Policy', "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'");
+      return c.html(DEMO_PAGE);
+    });
+  }
   return app;
 }
