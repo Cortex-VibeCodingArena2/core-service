@@ -13,7 +13,8 @@ Quand l'utiliser — Évaluer une pratique interne au regard des textes ou prép
 
 ## Format de sortie
 
-Utilise le gabarit suivant. Retire le volet incident pour une question de processus seul.
+Adapte la structure à la demande (retire le volet incident pour une question de processus seul).
+Si tu utilises un tableau, **remplis obligatoirement toutes les colonnes sur chaque ligne** (ne laisse jamais de colonne vide ; si une colonne est sans objet, adapte le tableau ou indique explicitement le constat).
 
 ~~~
 ## Évaluation de [processus ou incident]
@@ -21,7 +22,7 @@ Utilise le gabarit suivant. Retire le volet incident pour une question de proces
 
 | Pratique ou fait observé | Exigence applicable | Écart ou incertitude |
 | --- | --- | --- |
-| […] | [Article ou fiche] | […] |
+| [Fait observé] | [Article ou fiche] | [Écart constaté, conformité ou point à vérifier] |
 
 ## Incident et échéances
 - Qualification — [violation plausible, établie ou à confirmer et motif].

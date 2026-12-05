@@ -1,0 +1,388 @@
+import { desc, eq } from 'drizzle-orm';
+import { createDb } from '../db/index.js';
+import { alerts, processes } from '../db/schema.js';
+import type { AlertRecord, GovernanceStore, ProcessRecord } from './types.js';
+
+export const SEED_PROCESSES: ProcessRecord[] = [
+  {
+    id: 'proc-billing-01',
+    title: 'Validation des factures & achats fournisseurs',
+    department: 'Finance',
+    summary:
+      'Encadre toute dépense fournisseur supérieure à 2 500 € avant engagement ou règlement, afin d’éviter les engagements non budgétés et les doublons.',
+    owner: 'Alexandre Moreau',
+    status: 'validated',
+    sourceKind: 'google',
+    sourceLabel: 'Google Drive · Politique_Achats_2026.pdf + fils Gmail Finance',
+    steps: [
+      'Réception du devis ou de la facture sur finance@entreprise.fr et dépôt dans Drive / Achats.',
+      'Vérification de la ligne budgétaire et de l’absence de doublon par le responsable de service.',
+      'Double validation écrite (Manager + Direction) obligatoire pour tout montant > 2 500 € HT.',
+      'Archivage du bon validé avec référence de facture avant mise en paiement.',
+    ],
+    rules: [
+      {
+        id: 'r-bill-1',
+        text: 'Aucun bon de commande ou règlement > 2 500 € HT ne peut être envoyé sans double validation écrite.',
+        severity: 'critical',
+      },
+      {
+        id: 'r-bill-2',
+        text: 'Toute modification de RIB fournisseur doit faire l’objet d’un contre-appel enregistré.',
+        severity: 'critical',
+      },
+    ],
+    targetRoles: ['direction', 'finance'],
+    updatedAt: '2026-12-03T10:00:00.000Z',
+    validatedAt: '12 nov. 2026',
+    validatedBy: 'Alexandre Moreau',
+  },
+  {
+    id: 'proc-sepa-02',
+    title: 'Déploiement & continuité de la passerelle SEPA',
+    department: 'Ingénierie',
+    summary:
+      'Garantit la traçabilité des mises en production sur la facturation récurrente et impose une documentation partagée pour éviter tout point de défaillance unique.',
+    owner: 'Camille Petit',
+    status: 'validated',
+    sourceKind: 'report',
+    sourceLabel: 'Rapport importé · Audit_Continuite_Tech_Q4.md',
+    steps: [
+      'Ouverture d’une fiche de changement liant le commit et le périmètre d’impact client.',
+      'Revue croisée obligatoire par un second développeur avant fusion en production.',
+      'Mise à jour du runbook SEPA dans l’espace partagé en cas de nouvelle variable ou dépendance.',
+    ],
+    rules: [
+      {
+        id: 'r-sepa-1',
+        text: 'Toute mise en production sur la facturation nécessite une revue par un pair documentée.',
+        severity: 'critical',
+      },
+      {
+        id: 'r-sepa-2',
+        text: 'Les procédures critiques doivent être maîtrisées par au moins deux personnes identifiées.',
+        severity: 'warning',
+      },
+    ],
+    targetRoles: ['direction', 'tech', 'hr_dpo'],
+    updatedAt: '2026-12-01T14:00:00.000Z',
+    validatedAt: '9 nov. 2026',
+    validatedBy: 'Alexandre Moreau',
+  },
+  {
+    id: 'proc-rgpd-03',
+    title: 'Partage de fichiers contenant des données clients',
+    department: 'Conformité & RGPD',
+    summary:
+      'Définit les règles d’anonymisation et de durée de conservation avant tout dépôt sur Drive/SharePoint ou envoi par e-mail.',
+    owner: 'Camille Petit',
+    status: 'draft',
+    sourceKind: 'microsoft',
+    sourceLabel: 'Proposition IA · SharePoint Conformité & e-mails DPO',
+    steps: [
+      'Suppression ou pseudonymisation des coordonnées personnelles avant export CSV/Excel.',
+      'Restriction de l’accès au dossier cible au strict besoin métier.',
+      'Purge automatique des exports temporaires sous 30 jours et des CV sous 2 ans (CNIL).',
+    ],
+    rules: [
+      {
+        id: 'r-rgpd-1',
+        text: 'Interdiction de déposer un export client non anonymisé dans un dossier partagé à toute l’entreprise.',
+        severity: 'critical',
+      },
+      {
+        id: 'r-rgpd-2',
+        text: 'Tout incident impliquant des données personnelles doit être signalé au DPO sous 24 h (délai CNIL 72 h).',
+        severity: 'critical',
+      },
+    ],
+    targetRoles: ['direction', 'hr_dpo'],
+    updatedAt: '2026-12-05T09:10:00.000Z',
+  },
+];
+
+export const SEED_ALERTS: AlertRecord[] = [
+  {
+    id: 'alert-proc-01',
+    kind: 'process_drift',
+    severity: 'warning',
+    status: 'open',
+    title: 'Bon de commande envoyé sans double validation',
+    shortContext: 'Écart détecté sur « Validation des factures & achats fournisseurs »',
+    sourceLabel: 'Gmail · Re: Renouvellement licence CloudScale (4 800 € HT)',
+    sourceTool: 'gmail',
+    createdAt: '2026-12-05T09:42:00.000Z',
+    relatedProcessId: 'proc-billing-01',
+    relatedProcessTitle: 'Validation des factures & achats fournisseurs',
+    rawExcerpt:
+      '« Bonjour, je confirme l’accord pour le renouvellement annuel à 4 800 € HT, vous pouvez lancer la facturation dès cette semaine. » — envoyé sans copie ni validation écrite de la Direction.',
+    targetRoles: ['direction', 'finance'],
+  },
+  {
+    id: 'alert-legal-02',
+    kind: 'legal_risk',
+    severity: 'critical',
+    status: 'open',
+    title: 'Export clients non anonymisé sur un dossier partagé',
+    shortContext: 'Risque RGPD (Art. 32 & 33) · Bloqué avant indexation',
+    sourceLabel: 'Google Drive · /Exports_Partages/Clients_Novembre.csv',
+    sourceTool: 'google_drive',
+    createdAt: '2026-12-05T09:14:00.000Z',
+    legalReference: 'RGPD Art. 32 & 33 · Minimisation & sécurité des données',
+    rawExcerpt:
+      'Fichier CSV contenant 142 numéros de téléphone personnels et adresses e-mail nominatives déposé dans un dossier accessible à toute l’organisation. Exclu automatiquement de la base vectorielle.',
+    targetRoles: ['direction', 'hr_dpo'],
+  },
+  {
+    id: 'alert-know-03',
+    kind: 'knowledge_concentration',
+    severity: 'critical',
+    status: 'open',
+    title: 'Connaissance critique concentrée sur une seule personne',
+    shortContext: 'Marc Lefèvre détient 94 % de la documentation SEPA & facturation',
+    sourceLabel: 'Analyse corpus · 17 documents techniques & runbooks',
+    sourceTool: 'internal',
+    createdAt: '2026-12-05T08:30:00.000Z',
+    relatedPerson: 'Marc Lefèvre',
+    relatedProcessId: 'proc-sepa-02',
+    relatedProcessTitle: 'Déploiement & continuité de la passerelle SEPA',
+    rawExcerpt:
+      'Sur les 6 derniers mois, 16 des 17 documents et procédures liés au moteur de facturation récurrente et à la passerelle SEPA ont pour auteur unique Marc Lefèvre, sans binôme identifié.',
+    targetRoles: ['direction', 'tech', 'hr_dpo'],
+  },
+];
+
+export class MemoryGovernanceStore implements GovernanceStore {
+  private readonly processMap = new Map<string, ProcessRecord>();
+  private readonly alertMap = new Map<string, AlertRecord>();
+
+  constructor(seed = true) {
+    if (seed) {
+      for (const proc of SEED_PROCESSES) this.processMap.set(proc.id, structuredClone(proc));
+      for (const alert of SEED_ALERTS) this.alertMap.set(alert.id, structuredClone(alert));
+    }
+  }
+
+  async listProcesses(): Promise<ProcessRecord[]> {
+    return [...this.processMap.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  async getProcess(id: string): Promise<ProcessRecord | null> {
+    return this.processMap.get(id) ?? null;
+  }
+
+  async upsertProcess(record: ProcessRecord): Promise<ProcessRecord> {
+    this.processMap.set(record.id, structuredClone(record));
+    return record;
+  }
+
+  async deleteProcess(id: string): Promise<boolean> {
+    return this.processMap.delete(id);
+  }
+
+  async listAlerts(): Promise<AlertRecord[]> {
+    return [...this.alertMap.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  async getAlert(id: string): Promise<AlertRecord | null> {
+    return this.alertMap.get(id) ?? null;
+  }
+
+  async upsertAlert(record: AlertRecord, { preserveExisting = false } = {}): Promise<AlertRecord> {
+    const existing = this.alertMap.get(record.id);
+    if (preserveExisting && existing) return existing;
+    this.alertMap.set(record.id, structuredClone(record));
+    return record;
+  }
+
+  async close(): Promise<void> {}
+}
+
+export class PostgresGovernanceStore implements GovernanceStore {
+  private readonly pool;
+  private readonly db;
+
+  constructor(databaseUrl: string) {
+    const conn = createDb(databaseUrl);
+    this.pool = conn.pool;
+    this.db = conn.db;
+  }
+
+  async listProcesses(): Promise<ProcessRecord[]> {
+    const rows = await this.db.select().from(processes).orderBy(desc(processes.updatedAt));
+    return rows.map((row) => ({
+      id: row.id,
+      title: row.title,
+      department: row.department,
+      summary: row.summary,
+      owner: row.owner,
+      status: row.status === 'validated' ? 'validated' : 'draft',
+      sourceKind: row.sourceKind === 'microsoft' || row.sourceKind === 'report' ? row.sourceKind : 'google',
+      sourceLabel: row.sourceLabel,
+      steps: row.steps,
+      rules: row.rules,
+      targetRoles: row.targetRoles,
+      updatedAt: row.updatedAt,
+      validatedAt: row.validatedAt ?? undefined,
+      validatedBy: row.validatedBy ?? undefined,
+    }));
+  }
+
+  async getProcess(id: string): Promise<ProcessRecord | null> {
+    const rows = await this.db.select().from(processes).where(eq(processes.id, id)).limit(1);
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      id: row.id,
+      title: row.title,
+      department: row.department,
+      summary: row.summary,
+      owner: row.owner,
+      status: row.status === 'validated' ? 'validated' : 'draft',
+      sourceKind: row.sourceKind === 'microsoft' || row.sourceKind === 'report' ? row.sourceKind : 'google',
+      sourceLabel: row.sourceLabel,
+      steps: row.steps,
+      rules: row.rules,
+      targetRoles: row.targetRoles,
+      updatedAt: row.updatedAt,
+      validatedAt: row.validatedAt ?? undefined,
+      validatedBy: row.validatedBy ?? undefined,
+    };
+  }
+
+  async upsertProcess(record: ProcessRecord): Promise<ProcessRecord> {
+    await this.db.insert(processes).values({
+      id: record.id,
+      title: record.title,
+      department: record.department,
+      summary: record.summary,
+      owner: record.owner,
+      status: record.status,
+      sourceKind: record.sourceKind,
+      sourceLabel: record.sourceLabel,
+      steps: record.steps,
+      rules: record.rules,
+      targetRoles: record.targetRoles,
+      validatedAt: record.validatedAt ?? null,
+      validatedBy: record.validatedBy ?? null,
+      updatedAt: record.updatedAt,
+    }).onConflictDoUpdate({
+      target: processes.id,
+      set: {
+        title: record.title,
+        department: record.department,
+        summary: record.summary,
+        owner: record.owner,
+        status: record.status,
+        sourceKind: record.sourceKind,
+        sourceLabel: record.sourceLabel,
+        steps: record.steps,
+        rules: record.rules,
+        targetRoles: record.targetRoles,
+        validatedAt: record.validatedAt ?? null,
+        validatedBy: record.validatedBy ?? null,
+        updatedAt: record.updatedAt,
+      },
+    });
+    return record;
+  }
+
+  async deleteProcess(id: string): Promise<boolean> {
+    const deleted = await this.db.delete(processes).where(eq(processes.id, id)).returning({ id: processes.id });
+    return deleted.length > 0;
+  }
+
+  async listAlerts(): Promise<AlertRecord[]> {
+    const rows = await this.db.select().from(alerts).orderBy(desc(alerts.createdAt));
+    return rows.map((row) => ({
+      id: row.id,
+      kind: row.kind === 'legal_risk' || row.kind === 'knowledge_concentration' ? row.kind : 'process_drift',
+      severity: row.severity === 'critical' || row.severity === 'info' ? row.severity : 'warning',
+      status: row.status === 'resolved' ? 'resolved' : 'open',
+      title: row.title,
+      shortContext: row.shortContext,
+      sourceLabel: row.sourceLabel,
+      sourceTool:
+        row.sourceTool === 'gmail' || row.sourceTool === 'google_drive' || row.sourceTool === 'microsoft_365'
+          ? row.sourceTool
+          : 'internal',
+      createdAt: row.createdAt,
+      relatedProcessId: row.relatedProcessId ?? undefined,
+      relatedProcessTitle: row.relatedProcessTitle ?? undefined,
+      relatedPerson: row.relatedPerson ?? undefined,
+      legalReference: row.legalReference ?? undefined,
+      rawExcerpt: row.rawExcerpt,
+      targetRoles: row.targetRoles,
+      aiSummary: row.aiSummary ?? undefined,
+    }));
+  }
+
+  async getAlert(id: string): Promise<AlertRecord | null> {
+    const rows = await this.db.select().from(alerts).where(eq(alerts.id, id)).limit(1);
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      id: row.id,
+      kind: row.kind === 'legal_risk' || row.kind === 'knowledge_concentration' ? row.kind : 'process_drift',
+      severity: row.severity === 'critical' || row.severity === 'info' ? row.severity : 'warning',
+      status: row.status === 'resolved' ? 'resolved' : 'open',
+      title: row.title,
+      shortContext: row.shortContext,
+      sourceLabel: row.sourceLabel,
+      sourceTool:
+        row.sourceTool === 'gmail' || row.sourceTool === 'google_drive' || row.sourceTool === 'microsoft_365'
+          ? row.sourceTool
+          : 'internal',
+      createdAt: row.createdAt,
+      relatedProcessId: row.relatedProcessId ?? undefined,
+      relatedProcessTitle: row.relatedProcessTitle ?? undefined,
+      relatedPerson: row.relatedPerson ?? undefined,
+      legalReference: row.legalReference ?? undefined,
+      rawExcerpt: row.rawExcerpt,
+      targetRoles: row.targetRoles,
+      aiSummary: row.aiSummary ?? undefined,
+    };
+  }
+
+  async upsertAlert(record: AlertRecord, { preserveExisting = false } = {}): Promise<AlertRecord> {
+    const insert = this.db.insert(alerts).values({
+      id: record.id,
+      kind: record.kind,
+      severity: record.severity,
+      status: record.status,
+      title: record.title,
+      shortContext: record.shortContext,
+      sourceLabel: record.sourceLabel,
+      sourceTool: record.sourceTool,
+      relatedProcessId: record.relatedProcessId ?? null,
+      relatedProcessTitle: record.relatedProcessTitle ?? null,
+      relatedPerson: record.relatedPerson ?? null,
+      legalReference: record.legalReference ?? null,
+      rawExcerpt: record.rawExcerpt,
+      targetRoles: record.targetRoles,
+      aiSummary: record.aiSummary ?? null,
+      createdAt: record.createdAt,
+    });
+    if (preserveExisting) {
+      await insert.onConflictDoNothing({ target: alerts.id });
+      return await this.getAlert(record.id) ?? record;
+    }
+    await insert.onConflictDoUpdate({
+      target: alerts.id,
+      set: {
+        status: record.status,
+        severity: record.severity,
+        title: record.title,
+        shortContext: record.shortContext,
+        rawExcerpt: record.rawExcerpt,
+        targetRoles: record.targetRoles,
+        aiSummary: record.aiSummary ?? null,
+      },
+    });
+    return record;
+  }
+
+  async close(): Promise<void> {
+    await this.pool.end();
+  }
+}

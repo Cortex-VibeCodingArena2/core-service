@@ -45,3 +45,48 @@ export const chunks = pgTable('chunks', {
   index('chunks_embedding_idx').using('hnsw', t.embedding.op('vector_cosine_ops')),
   index('chunks_tsv_idx').using('gin', t.tsv),
 ]);
+
+export const processes = pgTable('processes', {
+  id: text('id').primaryKey(),
+  title: text('title').notNull(),
+  department: text('department').notNull(),
+  summary: text('summary').notNull(),
+  owner: text('owner').notNull(),
+  status: text('status').notNull(),
+  sourceKind: text('source_kind').notNull(),
+  sourceLabel: text('source_label').notNull(),
+  steps: jsonb('steps').$type<string[]>().notNull(),
+  rules: jsonb('rules').$type<Array<{ id: string; text: string; severity: 'critical' | 'warning' }>>().notNull(),
+  targetRoles: text('target_roles').array().notNull().default(sql`'{}'::text[]`),
+  validatedAt: text('validated_at'),
+  validatedBy: text('validated_by'),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+});
+
+export const alerts = pgTable('alerts', {
+  id: text('id').primaryKey(),
+  kind: text('kind').notNull(),
+  severity: text('severity').notNull(),
+  status: text('status').notNull(),
+  title: text('title').notNull(),
+  shortContext: text('short_context').notNull(),
+  sourceLabel: text('source_label').notNull(),
+  sourceTool: text('source_tool').notNull(),
+  relatedProcessId: text('related_process_id'),
+  relatedProcessTitle: text('related_process_title'),
+  relatedPerson: text('related_person'),
+  legalReference: text('legal_reference'),
+  rawExcerpt: text('raw_excerpt').notNull(),
+  targetRoles: text('target_roles').array().notNull().default(sql`'{}'::text[]`),
+  aiSummary: jsonb('ai_summary').$type<{
+    summary: string;
+    impact: string;
+    recommendation: string;
+    generatedAt: string;
+    mode: 'live' | 'fallback';
+  } | null>(),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+}, (t) => [
+  index('alerts_kind_idx').on(t.kind),
+  index('alerts_status_idx').on(t.status),
+]);

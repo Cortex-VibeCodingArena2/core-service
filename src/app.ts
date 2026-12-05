@@ -1,12 +1,28 @@
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
+import { z } from 'zod';
 import { agentRoutes, type AgentDeps } from './agent/routes.js';
 import { onDocumentsChanged as defaultOnChanged } from './cache/answers.js';
+import { governanceRoutes } from './governance/routes.js';
+import { evaluateIngestedEvents } from './governance/service.js';
+import type { GovernanceStore } from './governance/types.js';
 import { ingestBatch } from './ingest/contract.js';
 import { type Ingestor, InvalidBatch, parseEvents } from './ingest/service.js';
 import type { KnowledgeStore } from './rag/types.js';
+
+const internalAlertBatch = z.object({
+  alerts: z.array(z.object({
+    sourceTool: z.string().min(1).max(64),
+    sourceLabel: z.string().min(1).max(300),
+    title: z.string().min(1).max(240),
+    shortContext: z.string().min(1).max(400),
+    legalReference: z.string().min(1).max(200),
+    rawExcerpt: z.string().max(1_000),
+    severity: z.enum(['critical', 'warning']).default('critical'),
+  })).min(1).max(100),
+});
 
 interface Deps {
   internalToken: string;
@@ -14,6 +30,7 @@ interface Deps {
   ingest?: Ingestor;
   onDocumentsChanged?: (keys: string[]) => Promise<void>;
   agent?: AgentDeps;
+  governance?: GovernanceStore;
   isDraining?: () => boolean;
 }
 
@@ -30,6 +47,7 @@ export function createApp({
   ingest,
   onDocumentsChanged = defaultOnChanged,
   agent,
+  governance,
   isDraining = () => false,
 }: Deps) {
   const app = new Hono();
@@ -89,6 +107,13 @@ export function createApp({
             console.error('onDocumentsChanged failed', error);
           }
         }
+        if (governance && events.length > 0) {
+          try {
+            await evaluateIngestedEvents({ events, governance, knowledgeStore: store });
+          } catch (error) {
+            console.error('evaluateIngestedEvents failed', error);
+          }
+        }
         return c.json({ accepted: result.accepted, unchanged: result.unchanged, deleted: result.deleted });
       } catch (error) {
         if (error instanceof InvalidBatch) return c.json({ error: 'invalid_events', invalid: error.invalid }, 400);
@@ -101,8 +126,45 @@ export function createApp({
     app.get('/internal/rag/stats', async (c) => c.json(await store.stats()));
   }
 
+  if (governance) {
+    app.post('/internal/alerts', bodyLimit({
+      maxSize: 256 * 1024,
+      onError: (c) => c.json({ error: 'request_too_large' }, 413),
+    }), async (c) => {
+      const parsed = internalAlertBatch.safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success) return c.json({ error: 'invalid_body' }, 400);
+      const nowIso = new Date().toISOString();
+      for (const item of parsed.data.alerts) {
+        const sourceTool = item.sourceTool === 'gmail' || item.sourceTool === 'google_drive'
+          ? item.sourceTool
+          : 'internal';
+        const sourceKey = createHash('sha256').update(JSON.stringify([item.sourceTool, item.sourceLabel])).digest('hex');
+        await governance.upsertAlert({
+          id: `alert-legal-${sourceKey}`,
+          kind: 'legal_risk',
+          severity: item.severity,
+          status: 'open',
+          title: item.title,
+          shortContext: item.shortContext,
+          sourceLabel: item.sourceLabel,
+          sourceTool,
+          createdAt: nowIso,
+          legalReference: item.legalReference,
+          rawExcerpt: item.rawExcerpt,
+          targetRoles: ['direction', 'hr_dpo'],
+        }, { preserveExisting: true });
+      }
+      return c.json({ accepted: parsed.data.alerts.length }, 201);
+    });
+  }
+
   // Partie agent : POST /chat, GET /insights/costs, GET /demo (hors prod).
   if (agent) app.route('/', agentRoutes(agent));
+
+  // Gouvernance : /processes* et /alerts* filtrés par rôle.
+  if (governance) {
+    app.route('/', governanceRoutes({ governance, llm: agent?.llm, search: agent?.search }));
+  }
 
   app.onError((error, c) => {
     console.error('Core request failed:', error instanceof Error ? error.message : 'unknown error');
