@@ -1,0 +1,86 @@
+import type { ContentType, Visibility } from '../ingest/contract.js';
+
+export type Grant = {
+  visibility: Visibility;
+  read_emails: string[];
+  read_users: string[];
+};
+
+/** Document tel qu'il est stocké : une ligne par documentKey, toutes sources confondues. */
+export type StoredDocument = {
+  documentKey: string;
+  connector: string;
+  sourceTool: string;
+  sourceId: string;
+  title: string | null;
+  url: string | null;
+  contentType: ContentType;
+  authorName: string | null;
+  authorEmail: string | null;
+  timestamp: string;
+  contentHash: string;
+  /** Droits par utilisateur propriétaire (un même Doc Google arrive une fois par utilisateur). */
+  grants: Record<string, Grant>;
+  metadata: Record<string, unknown>;
+};
+
+export type ChunkInput = { position: number; text: string; embedding: number[] };
+
+export type SearchUser = { id: string; email: string; domain: string };
+
+export type SearchFilters = { connector?: string; contentType?: string[]; law?: string };
+
+export type Passage = {
+  documentKey: string;
+  title: string | null;
+  url: string | null;
+  excerpt: string;
+  score: number;
+  contentType: string;
+  author: string | null;
+  timestamp: string;
+  metadata: Record<string, unknown>;
+};
+
+export type SearchQuery = {
+  text: string;
+  embedding: number[];
+  user: SearchUser;
+  k: number;
+  filters?: SearchFilters;
+};
+
+export interface KnowledgeStore {
+  getDocument(documentKey: string): Promise<StoredDocument | null>;
+  /** Remplace le document ; `chunks` à null = contenu inchangé, on garde les chunks existants. */
+  saveDocument(doc: StoredDocument, chunks: ChunkInput[] | null): Promise<void>;
+  deleteDocument(documentKey: string): Promise<boolean>;
+  search(query: SearchQuery): Promise<Passage[]>;
+  stats(): Promise<{ documents: number; chunks: number }>;
+  ping(): Promise<void>;
+  close(): Promise<void>;
+}
+
+/** Union des droits de tous les propriétaires : c'est ce que le filtre de recherche lit. */
+export function effectiveAccess(grants: Record<string, Grant>) {
+  const all = Object.values(grants);
+  const rank: Record<Visibility, number> = { private: 0, restricted: 1, domain: 2, public: 3 };
+  const visibility = all.reduce<Visibility>((best, g) => (rank[g.visibility] > rank[best] ? g.visibility : best), 'private');
+  const lower = (xs: string[]) => xs.map((x) => x.trim().toLowerCase()).filter(Boolean);
+  return {
+    visibility,
+    readEmails: [...new Set(all.flatMap((g) => lower(g.read_emails)))].sort(),
+    readUsers: [...new Set(all.flatMap((g) => g.read_users))].sort(),
+  };
+}
+
+/** Même règle que le WHERE SQL : utilisée par le store mémoire et les tests. */
+export function canRead(doc: StoredDocument, user: SearchUser) {
+  const access = effectiveAccess(doc.grants);
+  const email = user.email.trim().toLowerCase();
+  const domain = user.domain.trim().toLowerCase();
+  return access.visibility === 'public'
+    || (access.visibility === 'domain' && !!domain && (doc.authorEmail ?? '').toLowerCase().split('@')[1] === domain)
+    || (!!email && access.readEmails.includes(email))
+    || access.readUsers.includes(user.id);
+}

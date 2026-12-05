@@ -1,0 +1,44 @@
+import { sql } from 'drizzle-orm';
+import { customType, index, integer, jsonb, pgTable, text, timestamp, uuid, vector } from 'drizzle-orm/pg-core';
+
+const tsvector = customType<{ data: string }>({ dataType: () => 'tsvector' });
+
+/** Dimension du modèle d'embeddings par défaut (multilingual-e5-small). La changer impose une migration et une réindexation. */
+export const EMBEDDING_DIM = 384;
+
+export const documents = pgTable('documents', {
+  documentKey: text('document_key').primaryKey(),
+  connector: text('connector').notNull(),
+  sourceTool: text('source_tool').notNull(),
+  sourceId: text('source_id').notNull(),
+  title: text('title'),
+  url: text('url'),
+  contentType: text('content_type').notNull(),
+  authorName: text('author_name'),
+  authorEmail: text('author_email'),
+  timestamp: timestamp('timestamp', { withTimezone: true, mode: 'string' }).notNull(),
+  contentHash: text('content_hash').notNull(),
+  visibility: text('visibility').notNull(),
+  readEmails: text('read_emails').array().notNull().default(sql`'{}'::text[]`),
+  readUsers: text('read_users').array().notNull().default(sql`'{}'::text[]`),
+  grants: jsonb('grants').$type<Record<string, unknown>>().notNull(),
+  metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index('documents_connector_idx').on(t.connector),
+  index('documents_read_emails_idx').using('gin', t.readEmails),
+  index('documents_read_users_idx').using('gin', t.readUsers),
+]);
+
+export const chunks = pgTable('chunks', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  documentKey: text('document_key').notNull().references(() => documents.documentKey, { onDelete: 'cascade' }),
+  position: integer('position').notNull(),
+  text: text('text').notNull(),
+  embedding: vector('embedding', { dimensions: EMBEDDING_DIM }).notNull(),
+  tsv: tsvector('tsv').notNull().generatedAlwaysAs(sql`to_tsvector('french', "text")`),
+}, (t) => [
+  index('chunks_document_idx').on(t.documentKey),
+  index('chunks_embedding_idx').using('hnsw', t.embedding.op('vector_cosine_ops')),
+  index('chunks_tsv_idx').using('gin', t.tsv),
+]);

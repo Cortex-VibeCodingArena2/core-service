@@ -1,0 +1,115 @@
+import { createHash } from 'node:crypto';
+import { CHUNKER_VERSION, chunkEvent } from '../rag/chunk.js';
+import type { Embedder } from '../rag/embed.js';
+import type { Grant, KnowledgeStore, StoredDocument } from '../rag/types.js';
+import { type CanonicalEvent, canonicalEvent, type DeletedRef, documentKey } from './contract.js';
+
+export type IngestResult = {
+  accepted: number;
+  unchanged: number;
+  deleted: number;
+  changedKeys: string[];
+};
+
+export class InvalidBatch extends Error {
+  constructor(readonly invalid: { index: number; issues: string[] }[]) {
+    super('invalid_batch');
+  }
+}
+
+/**
+ * Hash de tout ce qui change les chunks ou leurs vecteurs : contenu, titre, type, loi/article,
+ * version du découpage et modèle d'embeddings. Même hash = pas de revectorisation.
+ */
+export function contentHash(e: CanonicalEvent, embeddingModel: string) {
+  const law = e.metadata.law ?? null;
+  const article = e.metadata.article ?? null;
+  return createHash('sha256')
+    .update(JSON.stringify([CHUNKER_VERSION, embeddingModel, e.content_type, e.title, e.content, law, article]))
+    .digest('hex');
+}
+
+const grantOf = (e: CanonicalEvent): Grant => ({
+  visibility: e.permissions.visibility,
+  read_emails: e.permissions.read_emails.map((x) => x.trim().toLowerCase()).filter(Boolean),
+  read_users: e.permissions.read_users,
+});
+
+/** Valide tout le lot avant d'écrire quoi que ce soit : un lot invalide est refusé en entier (400). */
+export function parseEvents(raw: unknown[]) {
+  const events: CanonicalEvent[] = [];
+  const invalid: { index: number; issues: string[] }[] = [];
+  raw.forEach((item, index) => {
+    const parsed = canonicalEvent.safeParse(item);
+    if (parsed.success) events.push(parsed.data);
+    else invalid.push({ index, issues: parsed.error.issues.slice(0, 5).map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`) });
+  });
+  if (invalid.length) throw new InvalidBatch(invalid);
+  return events;
+}
+
+export function createIngestor(store: KnowledgeStore, embedder: Embedder) {
+  return async function ingest(events: CanonicalEvent[], deleted: DeletedRef[]): Promise<IngestResult> {
+    const changed = new Set<string>();
+    let accepted = 0;
+    let unchanged = 0;
+    let removed = 0;
+
+    // Dans un même lot, le dernier événement d'une clé et d'un propriétaire l'emporte.
+    const latest = new Map<string, CanonicalEvent>();
+    for (const e of events) latest.set(`${documentKey(e)}\u0000${e.owner_user_id}`, e);
+
+    for (const e of latest.values()) {
+      const key = documentKey(e);
+      const hash = contentHash(e, embedder.model);
+      const existing = await store.getDocument(key);
+      const grants = { ...(existing?.grants ?? {}), [e.owner_user_id]: grantOf(e) };
+      const doc: StoredDocument = {
+        documentKey: key,
+        connector: e.connector,
+        sourceTool: e.source_tool,
+        sourceId: e.source_id,
+        title: e.title,
+        url: e.source_url,
+        contentType: e.content_type,
+        authorName: e.author.name,
+        authorEmail: e.author.email?.toLowerCase() ?? null,
+        timestamp: e.timestamp,
+        contentHash: hash,
+        grants,
+        metadata: e.metadata,
+      };
+      if (existing && existing.contentHash === hash) {
+        // Même contenu : droits et métadonnées seulement, sans revectoriser.
+        await store.saveDocument(doc, null);
+        unchanged++;
+        if (JSON.stringify(existing.grants) !== JSON.stringify(grants)) changed.add(key);
+        continue;
+      }
+      const texts = chunkEvent(e).filter((t) => t.trim());
+      const vectors = texts.length ? await embedder.embedPassages(texts) : [];
+      await store.saveDocument(doc, texts.map((text, position) => ({ position, text, embedding: vectors[position]! })));
+      accepted++;
+      changed.add(key);
+    }
+
+    for (const ref of deleted) {
+      const key = documentKey(ref);
+      const existing = await store.getDocument(key);
+      if (!existing) continue;
+      const { [ref.owner_user_id]: _gone, ...rest } = existing.grants;
+      if (Object.keys(rest).length && Object.keys(rest).length < Object.keys(existing.grants).length) {
+        // D'autres utilisateurs voient encore ce document : on retire seulement ce propriétaire.
+        await store.saveDocument({ ...existing, grants: rest }, null);
+      } else if (!Object.keys(rest).length) {
+        await store.deleteDocument(key);
+        removed++;
+      } else continue;
+      changed.add(key);
+    }
+
+    return { accepted, unchanged, deleted: removed, changedKeys: [...changed] };
+  };
+}
+
+export type Ingestor = ReturnType<typeof createIngestor>;

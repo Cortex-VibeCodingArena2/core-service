@@ -252,11 +252,37 @@ src/
 | `DATABASE_URL` | PostgreSQL avec pgvector |
 | `LLM_API_KEY` | Clé du fournisseur LLM |
 | `LLM_MODEL` | Modèle utilisé par l'agent |
-| `EMBEDDING_API_KEY` | Clé du fournisseur d'embeddings (peut être la même) |
-| `EMBEDDING_MODEL` | Modèle d'embeddings ; fixe la dimension `N` des vecteurs |
+| `STORE` | `postgres` (défaut) ou `memory` (tests unitaires uniquement) |
+| `EMBEDDING_MODEL` | Modèle d'embeddings local, `Xenova/multilingual-e5-small` par défaut ; fixe la dimension `N` des vecteurs |
+| `EMBEDDING_DIM` | Dimension des vecteurs, `384` pour e5-small (doit correspondre à la migration) |
+| `MODELS_DIR` | Dossier du modèle téléchargé, `.cache/models` par défaut (ignoré par git) |
+| `EMBEDDING_OFFLINE` | `true` : n'utilise que le modèle déjà téléchargé, aucun accès réseau (démo) |
 | `INTERNAL_TOKEN` | Secret partagé avec l'integration-service pour `/internal/*` |
 
-Les secrets vont dans un fichier `.env` local, jamais commité. Un `.env.example` sans valeurs sera fourni.
+Les secrets vont dans un fichier `.env` local, jamais commité. Voir `.env.example`.
+
+---
+
+## Démarrer (partie RAG)
+
+```bash
+npm ci                        # .npmrc : ignore-scripts=true (onnxruntime-node fonctionne sans postinstall)
+docker compose up -d          # PostgreSQL 17 + pgvector sur 127.0.0.1:5433
+npm run models:download       # multilingual-e5-small (~130 Mo) dans .cache/models, une seule fois
+cp .env.example .env          # renseigner INTERNAL_TOKEN (32 caractères min.)
+npm run dev                   # applique les migrations puis écoute sur :3003
+
+npm test                      # tests unitaires (stockage en mémoire, embeddings factices)
+npm run test:e2e              # vrai Postgres + vrai modèle + tout le RGPD (GDPR_JSON)
+```
+
+Choix d'implémentation :
+
+- **Embeddings locaux** : `multilingual-e5-small` via transformers.js (ONNX, quantifié q8), 384 dimensions, aucun coût ni clé. Préfixes `passage: ` à l'indexation et `query: ` à la recherche (obligatoires pour e5).
+- Le modèle ne lit que **512 tokens** : un article de plus de 2 000 caractères est redécoupé par paragraphes (chaque partie garde « RGPD, article N »). Le plein texte couvre toujours tout le chunk.
+- Le **hash** inclut la version du découpage (`CHUNKER_VERSION`) et le modèle : les changer réindexe automatiquement au prochain envoi.
+- Les droits sont stockés par propriétaire (`grants`), puis aplatis dans `visibility`, `read_emails`, `read_users` pour le filtre SQL. Un `deleted` d'un utilisateur retire seulement ses droits ; le document disparaît quand plus personne n'y a accès.
+- `GET /internal/rag/stats` : nombre de documents et de chunks (route interne).
 
 ---
 
