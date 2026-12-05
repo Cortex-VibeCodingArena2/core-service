@@ -4,6 +4,7 @@ export type Grant = {
   visibility: Visibility;
   read_emails: string[];
   read_users: string[];
+  observedAt?: string;
 };
 
 /** Document tel qu'il est stocké : une ligne par documentKey, toutes sources confondues. */
@@ -50,13 +51,16 @@ export type SearchQuery = {
   filters?: SearchFilters;
 };
 
+export type CorpusStats = { documents: number; chunks: number };
+export type KnowledgeStats = CorpusStats & { corpora: Record<string, CorpusStats> };
+
 export interface KnowledgeStore {
   getDocument(documentKey: string): Promise<StoredDocument | null>;
   /** Remplace le document ; `chunks` à null = contenu inchangé, on garde les chunks existants. */
   saveDocument(doc: StoredDocument, chunks: ChunkInput[] | null): Promise<void>;
   deleteDocument(documentKey: string): Promise<boolean>;
   search(query: SearchQuery): Promise<Passage[]>;
-  stats(): Promise<{ documents: number; chunks: number }>;
+  stats(): Promise<KnowledgeStats>;
   ping(): Promise<void>;
   close(): Promise<void>;
 }
@@ -70,7 +74,7 @@ export function effectiveAccess(grants: Record<string, Grant>) {
   return {
     visibility,
     readEmails: [...new Set(all.flatMap((g) => lower(g.read_emails)))].sort(),
-    readUsers: [...new Set(all.flatMap((g) => g.read_users))].sort(),
+    readUsers: [...new Set(all.flatMap((g) => g.read_users.filter(Boolean)))].sort(),
   };
 }
 
@@ -82,5 +86,5 @@ export function canRead(doc: StoredDocument, user: SearchUser) {
   return access.visibility === 'public'
     || (access.visibility === 'domain' && !!domain && (doc.authorEmail ?? '').toLowerCase().split('@')[1] === domain)
     || (!!email && access.readEmails.includes(email))
-    || access.readUsers.includes(user.id);
+    || (!!user.id && access.readUsers.includes(user.id));
 }

@@ -34,7 +34,12 @@ export class MemoryKnowledgeStore implements KnowledgeStore {
       for (const chunk of this.chunks.get(doc.documentKey) ?? []) rows.push({ id: `${doc.documentKey}#${chunk.position}`, doc, chunk });
     }
     const q = new Set(words(text));
-    const vector = [...rows].sort((a, b) => cosine(b.chunk.embedding, embedding) - cosine(a.chunk.embedding, embedding)).slice(0, 50);
+    const vector = rows
+      .map((r) => ({ r, sim: cosine(r.chunk.embedding, embedding) }))
+      .filter((x) => x.sim > 0)
+      .sort((a, b) => b.sim - a.sim)
+      .slice(0, 50)
+      .map((x) => x.r);
     const lexical = rows
       .map((r) => ({ r, hits: words(r.chunk.text).filter((w) => q.has(w)).length }))
       .filter((x) => x.hits > 0)
@@ -42,7 +47,10 @@ export class MemoryKnowledgeStore implements KnowledgeStore {
       .slice(0, 50)
       .map((x) => x.r);
     const byId = new Map(rows.map((r) => [r.id, r]));
-    return rrf([vector.map((r) => r.id), lexical.map((r) => r.id)]).slice(0, k).map(([id, score]) => {
+    return rrf([vector.map((r) => r.id), lexical.map((r) => r.id)])
+      .sort(([idA, scoreA], [idB, scoreB]) => scoreB - scoreA || idA.localeCompare(idB))
+      .slice(0, k)
+      .map(([id, score]) => {
       const { doc, chunk } = byId.get(id)!;
       return {
         documentKey: doc.documentKey, title: doc.title, url: doc.url, excerpt: chunk.text, score,
@@ -52,7 +60,17 @@ export class MemoryKnowledgeStore implements KnowledgeStore {
   }
 
   async stats() {
-    return { documents: this.docs.size, chunks: [...this.chunks.values()].reduce((n, c) => n + c.length, 0) };
+    const corpora: Record<string, { documents: number; chunks: number }> = {};
+    let totalChunks = 0;
+    for (const doc of this.docs.values()) {
+      const chunkCount = (this.chunks.get(doc.documentKey) ?? []).length;
+      totalChunks += chunkCount;
+      const entry = corpora[doc.connector] ?? { documents: 0, chunks: 0 };
+      entry.documents += 1;
+      entry.chunks += chunkCount;
+      corpora[doc.connector] = entry;
+    }
+    return { documents: this.docs.size, chunks: totalChunks, corpora };
   }
 
   async ping() {}

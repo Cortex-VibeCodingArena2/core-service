@@ -9,6 +9,7 @@ export const coreEnv = z.object({
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }).optional(),
   INTERNAL_TOKEN: z.string().min(32, 'INTERNAL_TOKEN must be at least 32 characters'),
   // RAG
+  EMBEDDING_PROVIDER: z.enum(['local', 'fake']).default('local'),
   EMBEDDING_MODEL: z.string().min(1).default('Xenova/multilingual-e5-small'),
   EMBEDDING_DIM: z.coerce.number().int().positive().default(384),
   MODELS_DIR: z.string().min(1).default('.cache/models'),

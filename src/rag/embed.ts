@@ -64,9 +64,16 @@ export class E5Embedder implements Embedder {
   }
 }
 
+const HASH_SYNONYMS = new Map([
+  ['annonce', 'notifier'], ['avertir', 'notifier'], ['notification', 'notifier'], ['notifie', 'notifier'],
+  ['fuite', 'incident'], ['violation', 'incident'],
+  ['effacement', 'suppression'], ['effacer', 'suppression'], ['supprimer', 'suppression'],
+  ['archiver', 'conservation'], ['archivage', 'conservation'], ['conserver', 'conservation'],
+]);
+
 /**
- * Embeddings déterministes sans modèle, pour les tests unitaires uniquement :
- * sac de mots haché, normalisé. Deux textes qui partagent des mots sont proches.
+ * Embeddings déterministes sans modèle, pour les tests unitaires et le mode hors-ligne (`EMBEDDING_PROVIDER=fake`) :
+ * sac de mots haché avec synonymes français courants, normalisé.
  */
 export class HashEmbedder implements Embedder {
   readonly model = 'hash';
@@ -74,7 +81,8 @@ export class HashEmbedder implements Embedder {
 
   private vec(text: string) {
     const v = new Array<number>(this.dim).fill(0);
-    for (const word of text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').match(/[a-z0-9]{3,}/g) ?? []) {
+    for (const raw of text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').match(/[a-z0-9]{3,}/g) ?? []) {
+      const word = HASH_SYNONYMS.get(raw) ?? raw;
       const h = createHash('sha1').update(word).digest();
       v[h.readUInt32BE(0) % this.dim]! += 1;
     }

@@ -111,3 +111,50 @@ test('readyz and healthz', async () => {
   assert.equal((await app.request('/healthz')).status, 200);
   assert.equal((await app.request('/readyz')).status, 200);
 });
+
+test('stale replay cannot restore revoked permissions or overwrite newer content', async () => {
+  const { post, search } = setup();
+  const newer = event({
+    source_id: 'doc-stale',
+    timestamp: '2026-12-05T10:00:00Z',
+    ingested_at: '2026-12-05T10:00:00Z',
+    content: 'Version récente confidentielle ZEPHYR.',
+    permissions: { visibility: 'private', read_users: ['u-alice'], read_emails: [], read_roles: [], read_services: [] },
+  });
+  await post({ events: [newer] });
+
+  const older = event({
+    source_id: 'doc-stale',
+    timestamp: '2026-12-01T10:00:00Z',
+    ingested_at: '2026-12-01T10:00:00Z',
+    content: 'Ancienne version publique ZEPHYR.',
+    permissions: { visibility: 'domain', read_users: ['u-bob'], read_emails: ['bob@helios.fr'], read_roles: [], read_services: [] },
+  });
+  await post({ events: [older] });
+
+  assert.equal((await search({ query: 'ZEPHYR', user: bob })).length, 0);
+  const [hit] = await search({ query: 'ZEPHYR', user: alice });
+  assert.match(hit?.excerpt ?? '', /Version récente/);
+});
+
+test('rejects colons in connector/source_tool, prevents empty user.id match, and reports 2-corpus stats', async () => {
+  const { post, search, app } = setup();
+  assert.equal((await post({ events: [event({ connector: 'bad:name' })] })).status, 400);
+
+  await post({ events: [
+    event({ source_id: 'internal-1', content: 'Note interne Helios sur le budget cloud.', permissions: { visibility: 'restricted', read_users: [''], read_emails: [], read_roles: [], read_services: [] } }),
+    article('RGPD', '33', 'RGPD 33', 'Notification des violations de données sous 72 heures.'),
+  ] });
+
+  assert.equal((await search({ query: 'budget cloud', user: { id: '', email: '', domain: '' }, filters: { connector: 'google' } })).length, 0);
+  assert.ok((await search({ query: 'budget cloud', user: { id: '', email: '', domain: '' } })).every((p) => p.documentKey !== 'google:google_drive:internal-1'));
+  assert.equal((await search({ query: 'violation 72 heures', user: { id: '', email: '', domain: '' }, filters: { connector: 'legal' } })).length, 1);
+
+  const statsRes = await app.request('/internal/rag/stats', { headers: { 'x-internal-token': TOKEN } });
+  assert.equal(statsRes.status, 200);
+  const stats = await statsRes.json() as { documents: number; chunks: number; corpora: Record<string, { documents: number; chunks: number }> };
+  assert.equal(stats.documents, 2);
+  assert.deepEqual(Object.keys(stats.corpora).sort(), ['google', 'legal']);
+  assert.equal(stats.corpora.google?.documents, 1);
+  assert.equal(stats.corpora.legal?.documents, 1);
+});

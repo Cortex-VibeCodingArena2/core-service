@@ -16,7 +16,8 @@
     "test:e2e": "RUN_E2E=1 tsx --test test/e2e/*.test.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/db/migrate.ts",
-    "models:download": "tsx src/rag/download.ts"
+    "models:download": "tsx src/rag/download.ts",
+    "rag:demo": "tsx src/rag/demo.ts"
   },
   "dependencies": {
     "@hono/node-server": "2.1.11",

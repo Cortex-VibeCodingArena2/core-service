@@ -7,7 +7,7 @@ import { configurePrices } from './cache/stats.js';
 import { runMigrations } from './db/migrate.js';
 import { coreEnv } from './env.js';
 import { createIngestor } from './ingest/service.js';
-import { E5Embedder } from './rag/embed.js';
+import { E5Embedder, HashEmbedder } from './rag/embed.js';
 import { createSearchKnowledge, setSearchKnowledge } from './rag/search.js';
 import { MemoryKnowledgeStore } from './rag/store/memory.js';
 import { PostgresKnowledgeStore } from './rag/store/postgres.js';
@@ -22,12 +22,14 @@ configureAnswerCache({ ttlSeconds: env.ANSWER_CACHE_TTL_SECONDS });
 
 if (env.STORE === 'postgres') await runMigrations(env.DATABASE_URL!);
 const store = env.STORE === 'postgres' ? new PostgresKnowledgeStore(env.DATABASE_URL!) : new MemoryKnowledgeStore();
-const embedder = new E5Embedder(env.EMBEDDING_MODEL, env.EMBEDDING_DIM, {
-  cacheDir: env.MODELS_DIR,
-  offline: env.EMBEDDING_OFFLINE,
-});
+const embedder = env.EMBEDDING_PROVIDER === 'fake'
+  ? new HashEmbedder(env.EMBEDDING_DIM)
+  : new E5Embedder(env.EMBEDDING_MODEL, env.EMBEDDING_DIM, {
+      cacheDir: env.MODELS_DIR,
+      offline: env.EMBEDDING_OFFLINE,
+    });
 // Chargé au démarrage en mode réel : la première question ne paie pas les ~2 s de chargement du modèle.
-if (env.RAG_MODE === 'real') {
+if (env.RAG_MODE === 'real' && embedder instanceof E5Embedder) {
   embedder.warmup().then(
     () => console.info(`embeddings ready (${env.EMBEDDING_MODEL})`),
     (error) => console.error('embedding model failed to load (run `npm run models:download`)', error),

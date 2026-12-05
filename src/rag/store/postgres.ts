@@ -88,7 +88,7 @@ export class PostgresKnowledgeStore implements KnowledgeStore {
       d.visibility = 'public'
       OR (d.visibility = 'domain' AND ${domain} <> '' AND split_part(d.author_email, '@', 2) = ${domain})
       OR (${email} <> '' AND ${email} = ANY (d.read_emails))
-      OR ${user.id} = ANY (d.read_users)
+      OR (${user.id} <> '' AND ${user.id} = ANY (d.read_users))
     )`];
     if (filters?.connector) conditions.push(sql`d.connector = ${filters.connector}`);
     if (filters?.contentType?.length) conditions.push(sql`d.content_type = ANY (${filters.contentType}::text[])`);
@@ -140,7 +140,7 @@ export class PostgresKnowledgeStore implements KnowledgeStore {
         SELECT d.document_key, d.title, d.url, c.text, f.score::float8 AS score, d.content_type,
                coalesce(d.author_name, d.author_email) AS author, d.timestamp, d.metadata
         FROM fused f JOIN chunks c ON c.id = f.id JOIN documents d ON d.document_key = c.document_key
-        ORDER BY f.score DESC
+        ORDER BY f.score DESC, d.document_key, c.position
       `);
     });
 
@@ -158,9 +158,20 @@ export class PostgresKnowledgeStore implements KnowledgeStore {
   }
 
   async stats() {
-    const { rows } = await this.db.execute<{ documents: number; chunks: number }>(sql`
-      SELECT (SELECT count(*) FROM documents)::int AS documents, (SELECT count(*) FROM chunks)::int AS chunks`);
-    return rows[0]!;
+    const { rows } = await this.db.execute<{ connector: string; documents: number; chunks: number }>(sql`
+      SELECT d.connector, count(DISTINCT d.document_key)::int AS documents, count(c.id)::int AS chunks
+      FROM documents d LEFT JOIN chunks c ON c.document_key = d.document_key
+      GROUP BY d.connector
+    `);
+    const corpora: Record<string, { documents: number; chunks: number }> = {};
+    let totalDocuments = 0;
+    let totalChunks = 0;
+    for (const row of rows) {
+      corpora[row.connector] = { documents: row.documents, chunks: row.chunks };
+      totalDocuments += row.documents;
+      totalChunks += row.chunks;
+    }
+    return { documents: totalDocuments, chunks: totalChunks, corpora };
   }
 
   async ping() {

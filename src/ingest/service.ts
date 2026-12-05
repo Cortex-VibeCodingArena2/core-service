@@ -32,7 +32,8 @@ export function contentHash(e: CanonicalEvent, embeddingModel: string) {
 const grantOf = (e: CanonicalEvent): Grant => ({
   visibility: e.permissions.visibility,
   read_emails: [...new Set(e.permissions.read_emails.map((x) => x.trim().toLowerCase()).filter(Boolean))].sort(),
-  read_users: [...new Set(e.permissions.read_users)].sort(),
+  read_users: [...new Set(e.permissions.read_users.filter(Boolean))].sort(),
+  observedAt: e.ingested_at,
 });
 
 function grantsEqual(a: Record<string, Grant>, b: Record<string, Grant>): boolean {
@@ -96,7 +97,18 @@ export function createIngestor(store: KnowledgeStore, embedder: Embedder) {
       await withDocumentLock(key, async () => {
         const hash = contentHash(e, embedder.model);
         const existing = await store.getDocument(key);
-        const grants = { ...(existing?.grants ?? {}), [e.owner_user_id]: grantOf(e) };
+        const priorGrant = existing?.grants[e.owner_user_id];
+        const staleGrant = priorGrant?.observedAt !== undefined
+          && new Date(e.ingested_at).getTime() < new Date(priorGrant.observedAt).getTime();
+        const nextGrant = staleGrant ? priorGrant : grantOf(e);
+        const grants = { ...(existing?.grants ?? {}), [e.owner_user_id]: nextGrant };
+        const staleContent = existing !== null && new Date(e.timestamp).getTime() < new Date(existing.timestamp).getTime();
+        if (staleContent) {
+          await store.saveDocument({ ...existing, grants }, null);
+          unchanged++;
+          if (!grantsEqual(existing.grants, grants)) changed.add(key);
+          return;
+        }
         const doc: StoredDocument = {
           documentKey: key,
           connector: e.connector,
