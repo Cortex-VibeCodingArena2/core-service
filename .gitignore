@@ -1,0 +1,47 @@
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials*.json
+client_secret*.json
+token*.json
+service-account*.json
+
+# Dépendances et build
+node_modules/
+dist/
+*.tsbuildinfo
+coverage/
+
+# CI (aligné sur api-gateway)
+ci-findings/
+zap-reports/
+sbom/
+ci-digests/
+.env.ci
+.ci-stack.log
+
+# Données locales (RAG, cache, exports de démo)
+data/
+.cache/
+*.sqlite
+*.db
+embeddings-cache/
+snapshots/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# Éditeurs et OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+
+# Claude Code (réglages perso)
+.claude/settings.local.json
