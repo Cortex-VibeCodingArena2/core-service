@@ -4,6 +4,7 @@ const bool = z.enum(['true', 'false']).default('false').transform((v) => v === '
 const optionalSecret = z.string().trim().min(1).optional().catch(undefined);
 
 export const coreEnv = z.object({
+  HOST: z.enum(['0.0.0.0', '127.0.0.1']).default('0.0.0.0'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3003),
   STORE: z.enum(['postgres', 'memory']).default('postgres'),
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }).optional(),

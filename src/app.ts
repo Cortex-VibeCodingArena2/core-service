@@ -1,4 +1,4 @@
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
@@ -134,13 +134,13 @@ export function createApp({
       const parsed = internalAlertBatch.safeParse(await c.req.json().catch(() => null));
       if (!parsed.success) return c.json({ error: 'invalid_body' }, 400);
       const nowIso = new Date().toISOString();
-      let created = 0;
       for (const item of parsed.data.alerts) {
         const sourceTool = item.sourceTool === 'gmail' || item.sourceTool === 'google_drive'
           ? item.sourceTool
           : 'internal';
+        const sourceKey = createHash('sha256').update(JSON.stringify([item.sourceTool, item.sourceLabel])).digest('hex');
         await governance.upsertAlert({
-          id: `alert-legal-${Date.now()}-${created}`,
+          id: `alert-legal-${sourceKey}`,
           kind: 'legal_risk',
           severity: item.severity,
           status: 'open',
@@ -152,10 +152,9 @@ export function createApp({
           legalReference: item.legalReference,
           rawExcerpt: item.rawExcerpt,
           targetRoles: ['direction', 'hr_dpo'],
-        });
-        created += 1;
+        }, { preserveExisting: true });
       }
-      return c.json({ accepted: created }, 201);
+      return c.json({ accepted: parsed.data.alerts.length }, 201);
     });
   }
 

@@ -62,6 +62,6 @@ export interface GovernanceStore {
   deleteProcess(id: string): Promise<boolean>;
   listAlerts(): Promise<AlertRecord[]>;
   getAlert(id: string): Promise<AlertRecord | null>;
-  upsertAlert(record: AlertRecord): Promise<AlertRecord>;
+  upsertAlert(record: AlertRecord, options?: { preserveExisting?: boolean }): Promise<AlertRecord>;
   close?(): Promise<void>;
 }

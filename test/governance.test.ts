@@ -95,13 +95,13 @@ test('scopes /alerts strictly by role and supports AI summary + resolve', async 
   assert.equal(patched.alert.status, 'resolved');
 });
 
-test('accepts internal legal alerts from integration-service with valid x-internal-token', async () => {
+test('accepts internal legal alerts and keeps their resolution on repeated sync', async () => {
   const { app } = makeApp();
 
   const unauth = await app.request('/internal/alerts', { method: 'POST', body: '{}' });
   assert.equal(unauth.status, 401);
 
-  const ok = await app.request('/internal/alerts', {
+  const alertRequest = {
     method: 'POST',
     headers: { 'x-internal-token': TOKEN, 'content-type': 'application/json' },
     body: JSON.stringify({
@@ -115,6 +115,21 @@ test('accepts internal legal alerts from integration-service with valid x-intern
         severity: 'critical',
       }],
     }),
-  });
-  assert.equal(ok.status, 201);
+  };
+  assert.equal((await app.request('/internal/alerts', alertRequest)).status, 201);
+  const auth = authHeaders('camille', 'dpo');
+  const getImportedAlerts = async () => {
+    const response = await app.request('/alerts', { headers: auth });
+    const { alerts } = await response.json() as { alerts: { id: string; sourceLabel: string; status: string }[] };
+    return alerts.filter((alert) => alert.sourceLabel === 'google_drive · Export_Test.csv');
+  };
+  const [imported] = await getImportedAlerts();
+  assert.ok(imported);
+  assert.equal((await app.request(`/alerts/${imported.id}`, {
+    method: 'PATCH',
+    headers: auth,
+    body: JSON.stringify({ status: 'resolved' }),
+  })).status, 200);
+  assert.equal((await app.request('/internal/alerts', alertRequest)).status, 201);
+  assert.deepEqual((await getImportedAlerts()).map((alert) => alert.status), ['resolved']);
 });

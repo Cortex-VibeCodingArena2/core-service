@@ -188,7 +188,9 @@ export class MemoryGovernanceStore implements GovernanceStore {
     return this.alertMap.get(id) ?? null;
   }
 
-  async upsertAlert(record: AlertRecord): Promise<AlertRecord> {
+  async upsertAlert(record: AlertRecord, { preserveExisting = false } = {}): Promise<AlertRecord> {
+    const existing = this.alertMap.get(record.id);
+    if (preserveExisting && existing) return existing;
     this.alertMap.set(record.id, structuredClone(record));
     return record;
   }
@@ -342,8 +344,8 @@ export class PostgresGovernanceStore implements GovernanceStore {
     };
   }
 
-  async upsertAlert(record: AlertRecord): Promise<AlertRecord> {
-    await this.db.insert(alerts).values({
+  async upsertAlert(record: AlertRecord, { preserveExisting = false } = {}): Promise<AlertRecord> {
+    const insert = this.db.insert(alerts).values({
       id: record.id,
       kind: record.kind,
       severity: record.severity,
@@ -360,7 +362,12 @@ export class PostgresGovernanceStore implements GovernanceStore {
       targetRoles: record.targetRoles,
       aiSummary: record.aiSummary ?? null,
       createdAt: record.createdAt,
-    }).onConflictDoUpdate({
+    });
+    if (preserveExisting) {
+      await insert.onConflictDoNothing({ target: alerts.id });
+      return await this.getAlert(record.id) ?? record;
+    }
+    await insert.onConflictDoUpdate({
       target: alerts.id,
       set: {
         status: record.status,

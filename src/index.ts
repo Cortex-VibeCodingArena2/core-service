@@ -54,7 +54,7 @@ const app = createApp({
   governance,
   isDraining: () => draining,
 });
-const server = serve({ fetch: app.fetch, hostname: '0.0.0.0', port: env.PORT });
+const server = serve({ fetch: app.fetch, hostname: env.HOST, port: env.PORT });
 console.info(`core-service listening on :${env.PORT} (store=${env.STORE}, LLM ${resolveProvider(env)} ${env.LLM_MODEL}, Challenger ${resolveChallengerProvider(env)}, RAG ${env.RAG_MODE})`);
 
 function shutdown() {
