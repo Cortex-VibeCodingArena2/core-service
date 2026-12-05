@@ -1,0 +1,54 @@
+[
+  {
+    "sourceId": "reglement-17",
+    "title": "Article 17 du Règlement fictif d’Aurore",
+    "url": "https://aurore.example/reglement/article-17",
+    "contentType": "regulation",
+    "authorEmail": "juridique@aurore.example",
+    "publishedAt": "2026-01-15T00:00:00Z",
+    "visibility": "public",
+    "readEmails": [],
+    "readUsers": [],
+    "metadata": { "law": "Règlement fictif d’Aurore", "article": "17" },
+    "text": "Tout incident de sécurité doit être notifié au bureau de protection des données dans un délai de 48 heures après sa découverte."
+  },
+  {
+    "sourceId": "reglement-24",
+    "title": "Article 24 du Règlement fictif d’Aurore",
+    "url": "https://aurore.example/reglement/article-24",
+    "contentType": "regulation",
+    "authorEmail": "juridique@aurore.example",
+    "publishedAt": "2026-01-15T00:00:00Z",
+    "visibility": "public",
+    "readEmails": [],
+    "readUsers": [],
+    "metadata": { "law": "Règlement fictif d’Aurore", "article": "24" },
+    "text": "Les journaux techniques sont conservés pendant 90 jours. Au terme de cette période, leur suppression est automatique."
+  },
+  {
+    "sourceId": "fiche-orion",
+    "title": "Fiche interne du projet fictif Orion",
+    "url": "https://aurore.example/interne/orion",
+    "contentType": "doc",
+    "authorEmail": "lea@aurore.example",
+    "publishedAt": "2026-02-01T00:00:00Z",
+    "visibility": "restricted",
+    "readEmails": ["lea@aurore.example"],
+    "readUsers": ["auditeur-demo"],
+    "metadata": { "project": "Orion" },
+    "text": "Le code de démo OPALINE-739 identifie le dossier confidentiel Orion."
+  },
+  {
+    "sourceId": "guide-atelier",
+    "title": "Guide interne de l’atelier fictif",
+    "url": "https://aurore.example/interne/atelier",
+    "contentType": "doc",
+    "authorEmail": "lea@aurore.example",
+    "publishedAt": "2026-02-02T00:00:00Z",
+    "visibility": "domain",
+    "readEmails": [],
+    "readUsers": [],
+    "metadata": {},
+    "text": "Le calendrier interne ZEPHYR répertorie les créneaux de réservation de l’atelier."
+  }
+]

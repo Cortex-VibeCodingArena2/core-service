@@ -269,6 +269,35 @@ Les secrets vont dans un fichier `.env` local, jamais commité. Un `.env.example
 
 ## Démarrage local
 
+### Prototype RAG avec données fictives
+
+Avec Node.js 24 ou supérieur, depuis ce dépôt dans PowerShell :
+
+```powershell
+npm.cmd ci
+npm.cmd run rag:demo -- "article 17"
+npm.cmd run rag:demo -- "avertir fuite"
+npm.cmd run rag:demo -- "OPALINE-739" visiteur
+npm.cmd run rag:demo -- "OPALINE-739" lea
+npm.cmd test
+```
+
+Le prototype embarque [PostgreSQL via PGlite avec pgvector](https://pglite.dev/docs/about) et crée sa base locale dans `data/rag-demo/`. Chaque lancement charge [les quatre documents fictifs](fixtures/rag-documents.json) sans créer de doublons. Les deux premières requêtes retrouvent l’article 17 par recherche hybride. Les deux suivantes permettent de vérifier que la fiche interne est accessible à Léa uniquement parmi les deux identités proposées.
+
+La démo combine la distance cosinus de pgvector et la recherche plein texte en français. Elle utilise des vecteurs de mots et de synonymes de test. Par défaut, elle affiche un extrait avec sa source et fonctionne sans clé API, serveur PostgreSQL ni modèle de langage. Le service HTTP et l’ingestion de `CanonicalEvent` font partie de l’architecture prévue ci-dessus.
+
+Pour générer une réponse, démarre Ollama en local et choisis un modèle téléchargé affiché par `ollama list` :
+
+```powershell
+$env:RAG_OLLAMA_MODEL = 'nom-du-modele-local'
+npm.cmd run rag:demo -- "Quel est le délai de notification ?"
+Remove-Item Env:RAG_OLLAMA_MODEL
+```
+
+Le modèle reçoit la question et les passages accessibles retrouvés. La démo affiche ensuite la réponse et les sources consultées. [Documentation de l’API Ollama](https://docs.ollama.com/api/chat)
+
+### Service complet
+
 > À compléter une fois le code en place.
 
 ```bash

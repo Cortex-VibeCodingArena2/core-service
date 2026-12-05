@@ -1,0 +1,16 @@
+{
+  "name": "core-service",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "rag:demo": "node src/rag/demo.ts",
+    "test": "node --test tests/rag.test.ts"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "@electric-sql/pglite-pgvector": "^0.1.1"
+  }
+}
