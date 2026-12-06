@@ -233,7 +233,7 @@ export function selectCandidateProcesses(
   max = 3,
 ): ProcessRecord[] {
   const rawEventText = `${event.title ?? ''}\n${event.content}\n${event.author.service ?? ''}`;
-  const eventLower = rawEventText.toLowerCase();
+  const eventLower = rawEventText.toLowerCase().replace(/\s+/g, ' ');
   const eventTokens = tokenizeKeywords(rawEventText);
 
   const scored: Array<{ proc: ProcessRecord; score: number }> = [];
@@ -244,7 +244,7 @@ export function selectCandidateProcesses(
 
     if (
       /finance|achat|budget|compta|factur/.test(deptLower) &&
-      /factur|devis|bon\s+de\s+commande|fournisseur|rib|budget|paiement|achat|\d[\d\s]*€/.test(eventLower)
+      /factur|devis|bon\s+de\s+commande|fournisseur|rib|budget|paiement|achat|\d ?€/.test(eventLower)
     ) {
       score += 3;
     }
@@ -293,7 +293,7 @@ function matchesRegexDrift(textLower: string, proc: ProcessRecord): boolean {
     /sans\s+(?:double\s+)?validation|sans\s+revue|sans\s+accord|directement\s+en\s+prod|en\s+urgence\s+sans/.test(textLower);
   const isFinanceMatch =
     /finance|achat|factur/.test(proc.department.toLowerCase()) &&
-    /factur|devis|bon\s+de\s+commande|fournisseur|rib|\d[\d\s]*€/.test(textLower);
+    /factur|devis|bon\s+de\s+commande|fournisseur|rib|\d ?€/.test(textLower);
   const isTechMatch =
     /ing[ée]nier|tech/.test(proc.department.toLowerCase()) &&
     /prod|d[ée]ploiement|sepa|hotfix|release/.test(textLower);
@@ -371,7 +371,7 @@ export async function evaluateIngestedEvents({
   // 1. Détection d'écarts aux processus validés (LLM optionnel avec fallback regex)
   for (const event of events) {
     if (event.content_type === 'regulation') continue;
-    const text = `${event.title ?? ''}\n${event.content}`.toLowerCase();
+    const text = `${event.title ?? ''}\n${event.content}`.toLowerCase().replace(/\s+/g, ' ');
     const authorMember =
       findMemberByNameOrEmail(org, event.author.name) ??
       findMemberByNameOrEmail(org, event.author.email) ??

@@ -194,6 +194,9 @@ test('selectCandidateProcesses preselects up to 3 relevant validated processes b
   assert.ok(finCandidates.length >= 1 && finCandidates.length <= 3);
   assert.ok(finCandidates.some((p) => p.id === 'proc-billing-01'));
 
+  const amountOnly = event({ title: null, content: '4 800\n\u00a0 € à confirmer.' });
+  assert.deepEqual(selectCandidateProcesses(amountOnly, [FINANCE_PROC]).map((p) => p.id), [FINANCE_PROC.id]);
+
   const unrelatedEvent = event({
     title: 'Menu de la cafétéria',
     content: 'Salade niçoise et tarte aux pommes jeudi midi.',
