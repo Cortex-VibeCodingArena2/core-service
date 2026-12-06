@@ -286,7 +286,7 @@ export async function draftProcessFromDocument({
   if (!llm) return fallback;
 
   const system = [
-    '?cris les champs en texte brut, sans Markdown, puces ou num?rotation. Une action concr?te par ?tape, avec ses conditions dans la m?me cha?ne. Aucun titre seul.',
+    'Écris les champs en texte brut, sans Markdown, puces ou numérotation. Une action concrète par étape, avec ses conditions dans la même chaîne. Aucun titre seul.',
     "Tu aides un dirigeant ou un manager à formaliser un processus d'entreprise à partir d'un document qu'il fournit.",
     "Reprends uniquement ce que dit le document : n'invente aucune étape, aucun seuil, aucune personne. S'il manque une information, laisse-la de côté.",
     'Les étapes sont ordonnées et courtes. Les règles sont atomiques et vérifiables dans un mail ou un document ; "critical" seulement pour ce que le document rend obligatoire.',
@@ -359,7 +359,7 @@ export async function refineProcess({
     calls: process.calls,
   };
   const system = [
-    '?cris les champs en texte brut, sans Markdown, puces ou num?rotation. Une action concr?te par ?tape, avec ses conditions dans la m?me cha?ne. Aucun titre seul.',
+    'Écris les champs en texte brut, sans Markdown, puces ou numérotation. Une action concrète par étape, avec ses conditions dans la même chaîne. Aucun titre seul.',
     "Tu modifies un processus d'entreprise selon la consigne de son responsable.",
     "Change uniquement ce que demande la consigne et garde tout le reste tel quel, y compris l'\"id\" des règles conservées.",
     'Si la consigne est ambiguë, applique l\'interprétation la plus prudente et dis-le dans "changes".',
