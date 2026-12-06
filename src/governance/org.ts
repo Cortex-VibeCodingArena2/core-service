@@ -9,6 +9,30 @@ export interface OrgMember {
   managerId?: string;
 }
 
+const SEED_DEPARTMENTS = {
+  direction: 'Direction',
+  finance: 'Finance',
+  tech: 'Tech',
+  dpo: 'RH / Juridique',
+};
+
+function seedMember(
+  id: string,
+  name: string,
+  role: keyof typeof SEED_DEPARTMENTS,
+  managerId?: string,
+  emailLocalPart = id,
+): OrgMember {
+  return {
+    id,
+    name,
+    email: `${emailLocalPart}@ajna.fr`,
+    role,
+    department: SEED_DEPARTMENTS[role],
+    ...(managerId ? { managerId } : {}),
+  };
+}
+
 /**
  * Organigramme de démonstration aligné sur `DEMO_PROFILES` (`src/agent/profiles.ts`).
  * - alexandre : Direction / CEO (racine, sans manager)
@@ -17,61 +41,13 @@ export interface OrgMember {
  * - sophie (Finance, comptabilité) → claire
  */
 export const SEED_ORG_MEMBERS: OrgMember[] = [
-  {
-    id: 'alexandre',
-    name: 'Alexandre Moreau',
-    email: 'alexandre@ajna.fr',
-    role: 'direction',
-    department: 'Direction',
-  },
-  {
-    id: 'claire',
-    name: 'Claire Laurent',
-    email: 'claire@ajna.fr',
-    role: 'finance',
-    department: 'Finance',
-    managerId: 'alexandre',
-  },
-  {
-    id: 'thomas',
-    name: 'Thomas Bernard',
-    email: 'thomas@ajna.fr',
-    role: 'tech',
-    department: 'Tech',
-    managerId: 'alexandre',
-  },
-  {
-    id: 'camille',
-    name: 'Camille Petit',
-    email: 'camille@ajna.fr',
-    role: 'dpo',
-    department: 'RH / Juridique',
-    managerId: 'alexandre',
-  },
-  {
-    id: 'marc',
-    name: 'Marc Lefèvre',
-    email: 'marc.lefevre@ajna.fr',
-    role: 'tech',
-    department: 'Tech',
-    managerId: 'thomas',
-  },
-  {
-    id: 'sophie',
-    name: 'Sophie Garnier',
-    email: 'sophie.garnier@ajna.fr',
-    role: 'finance',
-    department: 'Finance',
-    managerId: 'claire',
-  },
-  {
-    id: 'lucas',
-    name: 'Lucas Roux',
-    email: 'lucas.roux@ajna.fr',
-    role: 'tech',
-    department: 'Tech',
-    managerId: 'thomas',
-  },
+  seedMember('alexandre', 'Alexandre Moreau', 'direction'),
+  seedMember('claire', 'Claire Laurent', 'finance', 'alexandre'),
+  seedMember('thomas', 'Thomas Bernard', 'tech', 'alexandre'),
+  seedMember('camille', 'Camille Petit', 'dpo', 'alexandre'),
+  seedMember('marc', 'Marc Lefèvre', 'tech', 'thomas', 'marc.lefevre'),
+  seedMember('sophie', 'Sophie Garnier', 'finance', 'claire', 'sophie.garnier'),
+  seedMember('lucas', 'Lucas Roux', 'tech', 'thomas', 'lucas.roux'),
 ];
 
 function normalizeText(value: string): string {
