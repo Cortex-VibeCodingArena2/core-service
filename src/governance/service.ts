@@ -60,6 +60,59 @@ function tryParseJson(raw: string): Record<string, unknown> | null {
   }
 }
 
+function plainProcessText(text: string): string {
+  return text
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, '$1 ($2)')
+    .replace(/(\*\*|__|\x60)([^\n]+?)\1/g, '$2')
+    .trim();
+}
+
+function plainProcessSteps(steps: readonly string[]): string[] {
+  const result: string[] = [];
+  let groupIndex: number | undefined;
+
+  for (const rawStep of steps) {
+    const lines = rawStep.trimEnd().split(/\r?\n/);
+    for (const [index, rawLine] of lines.entries()) {
+      const line = rawLine.trim();
+      const bullet = /^[-*+•]\s+/.test(line);
+      const numbered = /^\d+[.)]\s+/.test(line);
+      const text = plainProcessText(line.replace(/^(?:\d+[.)]|[-*+•])\s+/, ''));
+      if (!text) continue;
+
+      if (groupIndex !== undefined && (bullet || (index > 0 && !numbered))) {
+        const group = result[groupIndex]!;
+        if (group.length + text.length + 1 <= 500) {
+          result[groupIndex] = group + ' ' + text;
+          continue;
+        }
+      }
+
+      result.push(text);
+      groupIndex = text.endsWith(':') || text.endsWith('：') ? result.length - 1 : undefined;
+    }
+  }
+  return result;
+}
+
+export function cleanLegacyProcessDraft(process: ProcessRecord): ProcessRecord {
+  if (process.status !== 'draft') return process;
+  const hasMarkdown = [process.title, process.department, process.summary, ...process.steps, ...process.rules.map((rule) => rule.text)]
+    .some((text) => plainProcessText(text) !== text.trim());
+  if (!hasMarkdown) return process;
+
+  const steps = plainProcessSteps(process.steps);
+  return {
+    ...process,
+    title: plainProcessText(process.title) || process.title,
+    department: plainProcessText(process.department) || process.department,
+    summary: plainProcessText(process.summary),
+    steps: steps.length > 0 ? steps : process.steps,
+    rules: process.rules.map((rule) => ({ ...rule, text: plainProcessText(rule.text) || rule.text })),
+  };
+}
+
 async function collectLlmText(llm: LlmClient, system: string, userPrompt: string, signal?: AbortSignal): Promise<string> {
   let out = '';
   for await (const chunk of llm.stream({
@@ -157,34 +210,44 @@ export async function draftProcessFromContext({
 
     const raw = await collectLlmText(
       llm,
-      'Tu aides un dirigeant ou manager à formaliser un processus d\'entreprise servant de référence aux alertes. Réponds uniquement en JSON valide : {"title":"...","department":"...","summary":"...","steps":["..."],"rules":[{"text":"...","severity":"critical|warning"}]}.',
+      [
+        "Formalise un processus d’entreprise en français à partir des sources fournies.",
+        'Réponds uniquement en JSON valide : {"title":"...","department":"...","summary":"...","steps":["..."],"rules":[{"text":"...","severity":"critical|warning"}]}.',
+        "Tous les champs sont en texte brut, sans Markdown, puces ni numéros.",
+        "Chaque étape est une action concrète à l’infinitif, avec ses conditions dans la même chaîne. Aucun titre seul. Vise 4 à 8 étapes, chacune sur une ligne de 500 caractères maximum.",
+        "Chaque règle tient dans une phrase de 500 caractères maximum. Réserve critical aux obligations bloquantes ou aux risques graves établis, et utilise warning pour les autres contrôles.",
+        "N’invente ni règle métier, ni approbateur, ni seuil absent des sources.",
+      ].join('\n'),
       `Sujet: ${cleanTopic}\n${contextBlock}`,
       signal,
     );
     const parsed = tryParseJson(raw);
     if (!parsed) return fallback;
 
-    const department = typeof parsed['department'] === 'string' && parsed['department'].trim()
-      ? parsed['department'].trim()
-      : fallback.department;
+    const readText = (key: string) => {
+      const value = parsed[key];
+      return typeof value === 'string' ? plainProcessText(value) : '';
+    };
+    const department = readText('department') || fallback.department;
     const steps = Array.isArray(parsed['steps'])
-      ? parsed['steps'].filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+      ? plainProcessSteps(parsed['steps'].filter((s): s is string => typeof s === 'string'))
       : fallback.steps;
     const rules = Array.isArray(parsed['rules'])
       ? parsed['rules']
           .filter((r): r is { text: string; severity?: string } => Boolean(r && typeof r === 'object' && typeof (r as { text?: unknown }).text === 'string'))
           .map((r, i) => ({
             id: `rule-${Date.now()}-${i}`,
-            text: r.text.trim(),
+            text: plainProcessText(r.text),
             severity: r.severity === 'warning' ? ('warning' as const) : ('critical' as const),
           }))
+          .filter((rule) => rule.text.length > 0)
       : fallback.rules;
 
     return {
       ...fallback,
-      title: typeof parsed['title'] === 'string' && parsed['title'].trim() ? parsed['title'].trim() : fallback.title,
+      title: readText('title') || fallback.title,
       department,
-      summary: typeof parsed['summary'] === 'string' && parsed['summary'].trim() ? parsed['summary'].trim() : fallback.summary,
+      summary: readText('summary') || fallback.summary,
       steps: steps.length > 0 ? steps : fallback.steps,
       rules: rules.length > 0 ? rules : fallback.rules,
       targetRoles: targetRolesForDepartment(department),

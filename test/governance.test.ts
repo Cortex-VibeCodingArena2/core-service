@@ -2,6 +2,42 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createApp } from '../src/app.js';
 import { MemoryGovernanceStore } from '../src/governance/store.js';
+import { draftProcessFromContext } from '../src/governance/service.js';
+
+test('cleans generated process fields and groups branches in a single model call', async () => {
+  let calls = 0;
+  const draft = await draftProcessFromContext({
+    topic: 'Rejets SEPA',
+    sourceKind: 'report',
+    reportText: 'Rapprocher les notifications terminales. Attendre une mise à jour en cas de statut intermédiaire.',
+    owner: 'Alexandre',
+    user: { id: 'alexandre', email: 'alexandre@cortex-demo.fr', domain: 'cortex-demo.fr', role: 'direction' },
+    llm: {
+      async *stream() {
+        calls += 1;
+        yield { type: 'text', text: JSON.stringify({
+          title: '**Rejets SEPA**',
+          steps: [
+            '1. **Collecte** : Vérifier la référence TECH-042.',
+            '2. **Analyse du statut** :',
+            '  - Si le statut est **terminal** : rapprocher la notification.',
+            '  - Si le statut est **intermédiaire** : attendre.',
+            '3. **Contrôle** : Consigner le résultat.',
+          ],
+          rules: [{ text: 'Ne **jamais** rejouer sans accord.', severity: 'critical' }],
+        }) };
+      },
+    },
+  });
+  assert.equal(calls, 1);
+  assert.equal(draft.title, 'Rejets SEPA');
+  assert.deepEqual(draft.steps, [
+    'Collecte : Vérifier la référence TECH-042.',
+    'Analyse du statut : Si le statut est terminal : rapprocher la notification. Si le statut est intermédiaire : attendre.',
+    'Contrôle : Consigner le résultat.',
+  ]);
+  assert.equal(draft.rules[0]?.text, 'Ne jamais rejouer sans accord.');
+});
 
 const TOKEN = 'x'.repeat(32);
 
@@ -19,6 +55,21 @@ function authHeaders(id: string, role: string) {
     'content-type': 'application/json',
   };
 }
+
+test('cleans existing Markdown drafts on read and preserves validated processes', async () => {
+  const { app, governance } = makeApp();
+  const [base] = await governance.listProcesses();
+  assert.ok(base);
+  const steps = ['1. **Décision** :', '- Attendre la mise à jour.'];
+  await governance.upsertProcess({ ...base, id: 'legacy-draft', status: 'draft', steps });
+  await governance.upsertProcess({ ...base, id: 'legacy-validated', status: 'validated', steps });
+
+  const response = await app.request('/processes', { headers: authHeaders('alexandre', 'direction') });
+  assert.equal(response.status, 200);
+  const { processes } = await response.json() as { processes: Array<{ id: string; steps: string[] }> };
+  assert.deepEqual(processes.find(({ id }) => id === 'legacy-draft')?.steps, ['Décision : Attendre la mise à jour.']);
+  assert.deepEqual(processes.find(({ id }) => id === 'legacy-validated')?.steps, steps);
+});
 
 test('enforces role boundaries on /processes (dirigeant & manager only)', async () => {
   const { app } = makeApp();

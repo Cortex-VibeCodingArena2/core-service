@@ -6,6 +6,7 @@ import type { LlmClient, SearchKnowledge } from '../agent/types.js';
 import {
   canViewAlert,
   canViewProcess,
+  cleanLegacyProcessDraft,
   draftProcessFromContext,
   isProcessManagerRole,
   summarizeAlertWithAi,
@@ -67,7 +68,7 @@ export function governanceRoutes({ governance, llm, search }: GovernanceRouteDep
     if (!profile) return c.json({ error: 'unauthenticated' }, 401);
     if (!isProcessManagerRole(profile.role)) return c.json({ error: 'forbidden', reason: 'process_manager_only' }, 403);
     const all = await governance.listProcesses();
-    return c.json({ processes: all.filter((p) => canViewProcess(profile.role, p)) });
+    return c.json({ processes: all.filter((p) => canViewProcess(profile.role, p)).map(cleanLegacyProcessDraft) });
   });
 
   app.post('/processes/draft', limit, async (c) => {
