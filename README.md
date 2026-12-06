@@ -5,7 +5,7 @@ Le cerveau de Cortex : reçoit les données (`POST /internal/ingest`), les index
 ## Lancer
 
 ```bash
-npm ci
+npm ci                         # npm 11.21.3, déclaré dans package.json
 npm run models:download        # une fois : modèle d'embeddings local (~120 Mo)
 doppler run -p cortex-vibecodingarena2 -c dev_personal -- npm run dev
 npm test && npm run typecheck
