@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 const bool = z.enum(['true', 'false']).default('false').transform((v) => v === 'true');
+const boolDefaultTrue = z.enum(['true', 'false']).default('true').transform((v) => v === 'true');
 const optionalSecret = z.string().trim().min(1).optional().catch(undefined);
 
 export const coreEnv = z.object({
@@ -8,6 +9,8 @@ export const coreEnv = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3003),
   STORE: z.enum(['postgres', 'memory']).default('postgres'),
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }).optional(),
+  DATABASE_READ_URL: z.url({ protocol: /^postgres(ql)?$/ }).optional(),
+  AUTO_MIGRATE: boolDefaultTrue,
   INTERNAL_TOKEN: z.string().min(32, 'INTERNAL_TOKEN must be at least 32 characters'),
   // RAG
   EMBEDDING_PROVIDER: z.enum(['local', 'fake']).default('local'),

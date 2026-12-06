@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createLlm, resolveProvider } from '../src/agent/llm.js';
+import { createReadWriteDb } from '../src/db/index.js';
 import { coreEnv } from '../src/env.js';
 
 const INTERNAL_TOKEN = 't'.repeat(32);
@@ -32,4 +33,34 @@ test('selects the LLM provider without contacting a remote service', () => {
   assert.equal(resolveProvider(withKey), 'mistral');
   assert.equal(typeof createLlm(withKey).stream, 'function');
   assert.equal(resolveProvider({ ...withKey, LLM_PROVIDER: 'fake' }), 'fake');
+});
+
+test('supports AUTO_MIGRATE and DATABASE_READ_URL for read-replica routing', async () => {
+  const defaults = coreEnv.parse({ INTERNAL_TOKEN, DATABASE_URL: 'postgresql://127.0.0.1/core_rw' });
+  assert.equal(defaults.AUTO_MIGRATE, true);
+  assert.equal(defaults.DATABASE_READ_URL, undefined);
+
+  const replicaEnv = coreEnv.parse({
+    INTERNAL_TOKEN,
+    DATABASE_URL: 'postgresql://127.0.0.1/core_rw',
+    DATABASE_READ_URL: 'postgresql://127.0.0.1/core_ro',
+    AUTO_MIGRATE: 'false',
+  });
+  assert.equal(replicaEnv.AUTO_MIGRATE, false);
+  assert.equal(replicaEnv.DATABASE_READ_URL, 'postgresql://127.0.0.1/core_ro');
+  assert.equal(coreEnv.safeParse({
+    INTERNAL_TOKEN,
+    DATABASE_URL: 'postgresql://127.0.0.1/core_rw',
+    DATABASE_READ_URL: 'https://invalid.example/ro',
+  }).success, false);
+
+  const same = createReadWriteDb('postgresql://127.0.0.1/core_rw', 'postgresql://127.0.0.1/core_rw');
+  assert.equal(same.readPool, null);
+  assert.equal(same.readDb, same.db);
+  await same.close();
+
+  const split = createReadWriteDb('postgresql://127.0.0.1/core_rw', 'postgresql://127.0.0.1/core_ro');
+  assert.notEqual(split.readPool, null);
+  assert.notEqual(split.readDb, split.db);
+  await split.close();
 });

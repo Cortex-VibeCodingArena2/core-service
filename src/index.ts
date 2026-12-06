@@ -21,9 +21,9 @@ configurePrices({
 });
 configureAnswerCache({ ttlSeconds: env.ANSWER_CACHE_TTL_SECONDS });
 
-if (env.STORE === 'postgres') await runMigrations(env.DATABASE_URL!);
-const store = env.STORE === 'postgres' ? new PostgresKnowledgeStore(env.DATABASE_URL!) : new MemoryKnowledgeStore();
-const governance = env.STORE === 'postgres' ? new PostgresGovernanceStore(env.DATABASE_URL!) : new MemoryGovernanceStore();
+if (env.STORE === 'postgres' && env.AUTO_MIGRATE) await runMigrations(env.DATABASE_URL!);
+const store = env.STORE === 'postgres' ? new PostgresKnowledgeStore(env.DATABASE_URL!, env.DATABASE_READ_URL) : new MemoryKnowledgeStore();
+const governance = env.STORE === 'postgres' ? new PostgresGovernanceStore(env.DATABASE_URL!, env.DATABASE_READ_URL) : new MemoryGovernanceStore();
 const embedder = env.EMBEDDING_PROVIDER === 'fake'
   ? new HashEmbedder(env.EMBEDDING_DIM)
   : new E5Embedder(env.EMBEDDING_MODEL, env.EMBEDDING_DIM, {

@@ -65,6 +65,7 @@ export interface KnowledgeStore {
   /** Remplace le document ; `chunks` à null = contenu inchangé, on garde les chunks existants. */
   saveDocument(doc: StoredDocument, chunks: ChunkInput[] | null): Promise<void>;
   deleteDocument(documentKey: string): Promise<boolean>;
+  withDocumentLock?<T>(documentKey: string, fn: () => Promise<T>): Promise<T>;
   search(query: SearchQuery): Promise<Passage[]>;
   listDocuments?(filters?: { corpus?: Corpus }): Promise<StoredDocument[]>;
   stats(): Promise<KnowledgeStats>;

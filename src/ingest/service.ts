@@ -79,7 +79,8 @@ export function createIngestor(store: KnowledgeStore, embedder: Embedder) {
     locks.set(key, tail);
     await prev;
     try {
-      await fn();
+      if (store.withDocumentLock) await store.withDocumentLock(key, fn);
+      else await fn();
     } finally {
       release();
       if (locks.get(key) === tail) locks.delete(key);

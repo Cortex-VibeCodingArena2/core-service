@@ -158,3 +158,21 @@ test('rejects colons in connector/source_tool, prevents empty user.id match, and
   assert.equal(stats.corpora.google?.documents, 1);
   assert.equal(stats.corpora.legal?.documents, 1);
 });
+
+test('ingestor uses KnowledgeStore.withDocumentLock when provided', async () => {
+  const { createIngestor } = await import('../src/ingest/service.js');
+  const { MemoryKnowledgeStore } = await import('../src/rag/store/memory.js');
+  const { HashEmbedder } = await import('../src/rag/embed.js');
+
+  const lockedKeys: string[] = [];
+  const base = new MemoryKnowledgeStore();
+  const store = Object.assign(Object.create(Object.getPrototypeOf(base)), base, {
+    async withDocumentLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+      lockedKeys.push(key);
+      return fn();
+    },
+  });
+  const ingest = createIngestor(store, new HashEmbedder(384));
+  await ingest([event({ source_id: 'lock-doc' })], []);
+  assert.deepEqual(lockedKeys, ['google:google_drive:lock-doc']);
+});

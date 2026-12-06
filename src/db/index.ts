@@ -13,4 +13,18 @@ export function createDb(connectionString: string) {
   return { pool, db: drizzle(pool) };
 }
 
+export function createReadWriteDb(writeUrl: string, readUrl?: string) {
+  const write = createDb(writeUrl);
+  const read = readUrl && readUrl !== writeUrl ? createDb(readUrl) : null;
+  return {
+    pool: write.pool,
+    db: write.db,
+    readPool: read?.pool ?? null,
+    readDb: read?.db ?? write.db,
+    async close() {
+      await Promise.all([write.pool.end(), read?.pool.end()]);
+    },
+  };
+}
+
 export type Db = ReturnType<typeof createDb>['db'];

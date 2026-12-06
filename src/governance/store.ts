@@ -1,5 +1,5 @@
 import { asc, desc, eq } from 'drizzle-orm';
-import { createDb } from '../db/index.js';
+import { createReadWriteDb } from '../db/index.js';
 import { alerts, orgMembers, processes, processVersions } from '../db/schema.js';
 import { demoCompany, demoPersonas } from '../demo-data.js';
 import { SEED_ORG_MEMBERS } from './org.js';
@@ -410,22 +410,24 @@ function toAlertRecord(row: typeof alerts.$inferSelect): AlertRecord {
 }
 
 export class PostgresGovernanceStore implements GovernanceStore {
-  private readonly pool;
   private readonly db;
+  private readonly readDb;
+  private readonly closePools;
 
-  constructor(databaseUrl: string) {
-    const conn = createDb(databaseUrl);
-    this.pool = conn.pool;
+  constructor(databaseUrl: string, readDatabaseUrl?: string) {
+    const conn = createReadWriteDb(databaseUrl, readDatabaseUrl);
     this.db = conn.db;
+    this.readDb = conn.readDb;
+    this.closePools = conn.close;
   }
 
   async listProcesses(): Promise<ProcessRecord[]> {
-    const rows = await this.db.select().from(processes).orderBy(desc(processes.updatedAt));
+    const rows = await this.readDb.select().from(processes).orderBy(desc(processes.updatedAt));
     return rows.map(toProcessRecord);
   }
 
   async getProcess(id: string): Promise<ProcessRecord | null> {
-    const [row] = await this.db.select().from(processes).where(eq(processes.id, id)).limit(1);
+    const [row] = await this.readDb.select().from(processes).where(eq(processes.id, id)).limit(1);
     return row ? toProcessRecord(row) : null;
   }
 
@@ -467,7 +469,7 @@ export class PostgresGovernanceStore implements GovernanceStore {
   }
 
   async listProcessVersions(processId: string): Promise<ProcessVersion[]> {
-    return this.db.select().from(processVersions)
+    return this.readDb.select().from(processVersions)
       .where(eq(processVersions.processId, processId))
       .orderBy(desc(processVersions.version));
   }
@@ -482,17 +484,17 @@ export class PostgresGovernanceStore implements GovernanceStore {
   }
 
   async latestProcessVersions(): Promise<ProcessVersion[]> {
-    return this.db.selectDistinctOn([processVersions.processId]).from(processVersions)
+    return this.readDb.selectDistinctOn([processVersions.processId]).from(processVersions)
       .orderBy(asc(processVersions.processId), desc(processVersions.version));
   }
 
   async listAlerts(): Promise<AlertRecord[]> {
-    const rows = await this.db.select().from(alerts).orderBy(desc(alerts.createdAt));
+    const rows = await this.readDb.select().from(alerts).orderBy(desc(alerts.createdAt));
     return rows.map(toAlertRecord);
   }
 
   async getAlert(id: string): Promise<AlertRecord | null> {
-    const [row] = await this.db.select().from(alerts).where(eq(alerts.id, id)).limit(1);
+    const [row] = await this.readDb.select().from(alerts).where(eq(alerts.id, id)).limit(1);
     return row ? toAlertRecord(row) : null;
   }
 
@@ -519,7 +521,8 @@ export class PostgresGovernanceStore implements GovernanceStore {
     });
     if (preserveExisting) {
       await insert.onConflictDoNothing({ target: alerts.id });
-      return await this.getAlert(record.id) ?? record;
+      const [existing] = await this.db.select().from(alerts).where(eq(alerts.id, record.id)).limit(1);
+      return existing ? toAlertRecord(existing) : record;
     }
     await insert.onConflictDoUpdate({
       target: alerts.id,
@@ -540,7 +543,7 @@ export class PostgresGovernanceStore implements GovernanceStore {
   }
 
   async listOrgMembers(): Promise<OrgMember[]> {
-    const rows = await this.db.select().from(orgMembers).orderBy(asc(orgMembers.id));
+    const rows = await this.readDb.select().from(orgMembers).orderBy(asc(orgMembers.id));
     return rows.map((row) => ({
       id: row.id,
       name: row.name,
@@ -552,7 +555,7 @@ export class PostgresGovernanceStore implements GovernanceStore {
   }
 
   async getOrgMember(id: string): Promise<OrgMember | null> {
-    const rows = await this.db.select().from(orgMembers).where(eq(orgMembers.id, id)).limit(1);
+    const rows = await this.readDb.select().from(orgMembers).where(eq(orgMembers.id, id)).limit(1);
     const row = rows[0];
     if (!row) return null;
     return {
@@ -602,10 +605,18 @@ export class PostgresGovernanceStore implements GovernanceStore {
         );
       }
     });
-    return this.listOrgMembers();
+    const rows = await this.db.select().from(orgMembers).orderBy(asc(orgMembers.id));
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      email: row.email,
+      role: row.role,
+      department: row.department,
+      managerId: row.managerId ?? undefined,
+    }));
   }
 
   async close(): Promise<void> {
-    await this.pool.end();
+    await this.closePools();
   }
 }

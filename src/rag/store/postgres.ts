@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
-import { createDb, type Db } from '../../db/index.js';
+import { createReadWriteDb, type Db } from '../../db/index.js';
 import { chunks, documents } from '../../db/schema.js';
 import { RRF_K } from '../rrf.js';
 import { type ChunkInput, type Corpus, effectiveAccess, type Grant, type KnowledgeStore, type Passage, type SearchQuery, type StoredDocument } from '../types.js';
@@ -29,9 +30,15 @@ function toStoredDocument(row: typeof documents.$inferSelect): StoredDocument {
 export class PostgresKnowledgeStore implements KnowledgeStore {
   private readonly pool;
   private readonly db: Db;
+  private readonly readDb: Db;
+  private readonly closePools: () => Promise<void>;
 
-  constructor(connectionString: string) {
-    ({ pool: this.pool, db: this.db } = createDb(connectionString));
+  constructor(connectionString: string, readConnectionString?: string) {
+    const rw = createReadWriteDb(connectionString, readConnectionString);
+    this.pool = rw.pool;
+    this.db = rw.db;
+    this.readDb = rw.readDb;
+    this.closePools = rw.close;
   }
 
   async getDocument(key: string): Promise<StoredDocument | null> {
@@ -41,10 +48,10 @@ export class PostgresKnowledgeStore implements KnowledgeStore {
 
   async listDocuments(filters?: { corpus?: Corpus }): Promise<StoredDocument[]> {
     const rows = filters?.corpus === 'legal'
-      ? await this.db.select().from(documents).where(sql`${documents.contentType} = 'regulation'`)
+      ? await this.readDb.select().from(documents).where(sql`${documents.contentType} = 'regulation'`)
       : filters?.corpus === 'internal'
-        ? await this.db.select().from(documents).where(sql`${documents.contentType} <> 'regulation'`)
-        : await this.db.select().from(documents);
+        ? await this.readDb.select().from(documents).where(sql`${documents.contentType} <> 'regulation'`)
+        : await this.readDb.select().from(documents);
     return rows.map(toStoredDocument);
   }
 
@@ -92,6 +99,21 @@ export class PostgresKnowledgeStore implements KnowledgeStore {
     return rows.length > 0;
   }
 
+  async withDocumentLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const lockKey = createHash('sha256').update(`doc:${key}`).digest().readBigInt64BE(0).toString();
+    const client = await this.pool.connect();
+    try {
+      await client.query('SELECT pg_advisory_lock($1::bigint)', [lockKey]);
+      try {
+        return await fn();
+      } finally {
+        await client.query('SELECT pg_advisory_unlock($1::bigint)', [lockKey]).catch(() => {});
+      }
+    } finally {
+      client.release();
+    }
+  }
+
   /**
    * Hybride : top 50 vectoriel (HNSW, cosinus >= minSimilarity) + top 50 plein texte (tsvector french),
    * fusion RRF. Le filtre de droits (rôle + document) s'applique au corpus interne ; le juridique est public.
@@ -120,7 +142,7 @@ export class PostgresKnowledgeStore implements KnowledgeStore {
     const vector = toVector(embedding);
     const maxDistance = 1 - minSimilarity;
 
-    const { rows } = await this.db.transaction(async (tx) => {
+    const { rows } = await this.readDb.transaction(async (tx) => {
       // Le filtre de droits peut éliminer beaucoup de voisins : on élargit la recherche HNSW.
       await tx.execute(sql`SET LOCAL hnsw.ef_search = 200`);
       // hnsw.iterative_scan n'existe que depuis pgvector 0.8 : un SAVEPOINT évite d'avorter la transaction sur < 0.8.
@@ -182,7 +204,7 @@ export class PostgresKnowledgeStore implements KnowledgeStore {
   }
 
   async stats() {
-    const { rows } = await this.db.execute<{ connector: string; documents: number; chunks: number }>(sql`
+    const { rows } = await this.readDb.execute<{ connector: string; documents: number; chunks: number }>(sql`
       SELECT d.connector, count(DISTINCT d.document_key)::int AS documents, count(c.id)::int AS chunks
       FROM documents d LEFT JOIN chunks c ON c.document_key = d.document_key
       GROUP BY d.connector
@@ -203,6 +225,6 @@ export class PostgresKnowledgeStore implements KnowledgeStore {
   }
 
   async close() {
-    await this.pool.end();
+    await this.closePools();
   }
 }

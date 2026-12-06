@@ -4,11 +4,21 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { z } from 'zod';
 import { createDb } from './index.js';
 
+// Fixed advisory lock ID so concurrent pod startups serialize Drizzle migrations safely.
+const MIGRATE_LOCK_ID = '87421094321094321';
+
 export async function runMigrations(databaseUrl: string) {
   const { pool, db } = createDb(databaseUrl);
+  const client = await pool.connect();
   try {
-    await migrate(db, { migrationsFolder: fileURLToPath(new URL('../../drizzle', import.meta.url)) });
+    await client.query('SELECT pg_advisory_lock($1::bigint)', [MIGRATE_LOCK_ID]);
+    try {
+      await migrate(db, { migrationsFolder: fileURLToPath(new URL('../../drizzle', import.meta.url)) });
+    } finally {
+      await client.query('SELECT pg_advisory_unlock($1::bigint)', [MIGRATE_LOCK_ID]).catch(() => {});
+    }
   } finally {
+    client.release();
     await pool.end();
   }
 }
