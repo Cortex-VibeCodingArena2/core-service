@@ -36,7 +36,7 @@ export function splitParagraphs(text: string, target: number, overlap: number): 
 }
 
 function hardSplit(p: string, target: number): string[] {
-  const sentences = p.match(/[^.!?]*[.!?]+\s*|[^.!?]+/g) ?? [p];
+  const sentences = p.match(/[^.!?]+(?:[.!?]+\s*)?|[.!?]+\s*/g) ?? [p];
   const out: string[] = [];
   let cur = '';
   for (const s of sentences) {

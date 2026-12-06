@@ -38,6 +38,11 @@ test('message: one chunk with the subject, event: title + metadata', () => {
   assert.equal(only, 'Comité RGPD\nlocation: Salle 2');
 });
 
+test('hard splits keep sentence punctuation and the unpunctuated tail', () => {
+  assert.deepEqual(splitParagraphs('! Un. Deux ! La fin', 8, 2), ['! Un.', 'Deux !', 'La fin']);
+  assert.deepEqual(splitParagraphs('abcdefghijklmno', 5, 2), ['abcde', 'fghij', 'klmno']);
+});
+
 test('splitParagraphs never drops text', () => {
   const text = Array.from({ length: 30 }, (_, i) => `Paragraphe ${i}.`).join('\n\n');
   const joined = splitParagraphs(text, 100, 15).join('\n\n');
