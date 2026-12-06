@@ -71,6 +71,39 @@ test('cleans existing Markdown drafts on read and preserves validated processes'
   assert.deepEqual(processes.find(({ id }) => id === 'legacy-validated')?.steps, steps);
 });
 
+test('saves and validates generated content already stored above edit limits', async () => {
+  const { app, governance } = makeApp();
+  const [base] = await governance.listProcesses();
+  assert.ok(base);
+  const headers = authHeaders('alexandre', 'direction');
+  const ruleText = 'Vérifier le dossier avant transmission. '.repeat(16).trim();
+  const draft = {
+    ...base,
+    id: 'long-generated-draft',
+    status: 'draft' as const,
+    rules: [{ id: 'rule-long', severity: 'warning' as const, text: ruleText }],
+  };
+  await governance.upsertProcess(draft);
+  const url = '/processes/' + draft.id;
+  const invalid = await app.request(url, {
+    method: 'PUT', headers,
+    body: JSON.stringify({ ...draft, rules: [{ ...draft.rules[0], text: ruleText + ' Nouveau.' }] }),
+  });
+  assert.equal(invalid.status, 400);
+  assert.deepEqual(await invalid.json(), { error: 'invalid_body', reason: 'Champs à corriger : rules.0.text.' });
+
+  const saved = await app.request(url, {
+    method: 'PUT', headers, body: JSON.stringify({ ...draft, title: 'Titre corrigé' }),
+  });
+  assert.equal(saved.status, 200);
+  const validated = await app.request(url + '/validate', { method: 'POST', headers });
+  assert.equal(validated.status, 200);
+  const stored = await governance.getProcess(draft.id);
+  assert.equal(stored?.status, 'validated');
+  assert.equal(stored?.title, 'Titre corrigé');
+  assert.equal(stored?.rules[0]?.text, ruleText);
+});
+
 test('enforces role boundaries on /processes (dirigeant & manager only)', async () => {
   const { app } = makeApp();
 

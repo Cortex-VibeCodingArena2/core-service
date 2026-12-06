@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
@@ -39,13 +40,16 @@ const processWriteSchema = z.object({
   id: z.string().min(1).max(120).optional(),
   title: z.string().trim().min(2).max(200),
   department: z.string().trim().min(1).max(100),
-  summary: z.string().trim().max(2_000).default(''),
+  summary: z.string().trim().max(2_000).optional(),
   sourceKind: z.enum(['google', 'microsoft', 'report']).default('google'),
-  sourceLabel: z.string().trim().max(300).default('Édition manuelle'),
+  sourceLabel: z.string().trim().max(300).optional(),
   steps: z.array(z.string().trim().min(1).max(500)).min(1).max(20),
   rules: z.array(ruleSchema).min(1).max(20),
   status: z.enum(['draft', 'validated']).optional(),
 });
+
+const processUpdateSchema = processWriteSchema.omit({ id: true }).partial();
+const processUpdateBody = z.record(z.string(), z.unknown());
 
 const alertPatchSchema = z.object({
   status: z.enum(['open', 'resolved']),
@@ -101,11 +105,11 @@ export function governanceRoutes({ governance, llm, search }: GovernanceRouteDep
       id: parsed.data.id ?? `proc-${Date.now()}`,
       title: parsed.data.title,
       department: parsed.data.department,
-      summary: parsed.data.summary,
+      summary: parsed.data.summary ?? '',
       owner: profile.name,
       status: parsed.data.status ?? 'draft',
       sourceKind: parsed.data.sourceKind,
-      sourceLabel: parsed.data.sourceLabel,
+      sourceLabel: parsed.data.sourceLabel ?? 'Édition manuelle',
       steps: parsed.data.steps,
       rules: parsed.data.rules,
       targetRoles: targetRolesForDepartment(parsed.data.department),
@@ -123,20 +127,28 @@ export function governanceRoutes({ governance, llm, search }: GovernanceRouteDep
     if (!existing) return c.json({ error: 'not_found' }, 404);
     if (!canViewProcess(profile.role, existing)) return c.json({ error: 'forbidden' }, 403);
 
-    const parsed = processWriteSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ error: 'invalid_body' }, 400);
+    const body = processUpdateBody.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: 'invalid_body' }, 400);
+
+    // Older drafts can already contain values larger than the editor permits.
+    const baseline = cleanLegacyProcessDraft(existing);
+    const edits = Object.entries(processUpdateSchema.shape).flatMap(([key]) => {
+      if (!Object.hasOwn(body.data, key)) return [];
+      const submitted = body.data[key];
+      return isDeepStrictEqual(submitted, baseline[key as keyof ProcessRecord])
+        ? []
+        : [[key, submitted]];
+    });
+    const parsed = processUpdateSchema.safeParse(Object.fromEntries(edits));
+    if (!parsed.success) {
+      const fields = [...new Set(parsed.error.issues.map((issue) => issue.path.join('.')))];
+      return c.json({ error: 'invalid_body', reason: `Champs à corriger : ${fields.join(', ')}.` }, 400);
+    }
 
     const updated: ProcessRecord = {
-      ...existing,
-      title: parsed.data.title,
-      department: parsed.data.department,
-      summary: parsed.data.summary,
-      sourceKind: parsed.data.sourceKind,
-      sourceLabel: parsed.data.sourceLabel,
-      steps: parsed.data.steps,
-      rules: parsed.data.rules,
-      status: parsed.data.status ?? existing.status,
-      targetRoles: targetRolesForDepartment(parsed.data.department),
+      ...baseline,
+      ...parsed.data,
+      targetRoles: targetRolesForDepartment(parsed.data.department ?? baseline.department),
       updatedAt: new Date().toISOString(),
     };
     await governance.upsertProcess(updated);
