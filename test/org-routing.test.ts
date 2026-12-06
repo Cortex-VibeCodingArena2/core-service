@@ -62,6 +62,15 @@ test('findMemberByNameOrEmail matches name, accents, email, header format, id, a
   assert.equal(findMemberByNameOrEmail(SEED_ORG_MEMBERS, undefined), undefined);
 });
 
+test('resolves literal names in prose only at word boundaries and avoids ambiguity', () => {
+  const name = { id: 'anne', name: 'Anne A.+', email: 'anne@example.test', role: 'tech', department: 'Tech' };
+  assert.equal(findMemberByNameOrEmail(SEED_ORG_MEMBERS, 'À transmettre à Marc LEFÈVRE (Tech).')?.id, 'marc');
+  assert.equal(findMemberByNameOrEmail(SEED_ORG_MEMBERS, 'XMarc Lefèvre et Claire Laurentine'), undefined);
+  assert.equal(findMemberByNameOrEmail(SEED_ORG_MEMBERS, 'Marc Lefèvre ou Claire Laurent'), undefined);
+  assert.equal(findMemberByNameOrEmail([name], 'Responsable : Anne A.+')?.id, 'anne');
+  assert.equal(findMemberByNameOrEmail([name], 'Responsable : Anne Axx'), undefined);
+});
+
 test('resolveAlertRecipients routes legal_risk to DPO (+ author & direct manager if known, no N+2)', () => {
   // Sans auteur connu : uniquement DPO/RH, aucune fuite vers Tech ni Finance
   const anon = resolveAlertRecipients(

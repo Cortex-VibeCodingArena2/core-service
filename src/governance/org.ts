@@ -74,8 +74,6 @@ export const SEED_ORG_MEMBERS: OrgMember[] = [
   },
 ];
 
-const EMAIL_IN_TEXT = /[^\s<>,"'()]+@[^\s<>,"'()]+\.[^\s<>,"'()]+/i;
-
 function normalizeText(value: string): string {
   return value
     .normalize('NFD')
@@ -85,8 +83,13 @@ function normalizeText(value: string): string {
     .replace(/\s+/g, ' ');
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function containsFullName(text: string, name: string): boolean {
+  if (!name.includes(' ')) return false;
+  for (let start = text.indexOf(name); start !== -1; start = text.indexOf(name, start + 1)) {
+    const end = start + name.length;
+    if (!/[a-z0-9]/.test(text[start - 1] ?? '') && !/[a-z0-9]/.test(text[end] ?? '')) return true;
+  }
+  return false;
 }
 
 /**
@@ -102,11 +105,17 @@ export function findMemberByNameOrEmail(
   if (!raw) return undefined;
 
   // 1. E-mail exact ou extrait (ex. "Marc Lefèvre <marc.lefevre@cortex-demo.fr>")
-  const emailMatch = EMAIL_IN_TEXT.exec(raw);
-  if (emailMatch) {
-    const email = emailMatch[0].toLowerCase();
-    const byEmail = org.find((m) => m.email.trim().toLowerCase() === email);
-    if (byEmail) return byEmail;
+  const addresses = raw.toLowerCase().split(/[\s<>,"'()]+/).filter((token) => token.includes('@'));
+  if (addresses.length > 0) {
+    const byEmail = new Map<string, OrgMember>();
+    for (const member of org) {
+      const address = member.email.trim().toLowerCase();
+      if (!byEmail.has(address)) byEmail.set(address, member);
+    }
+    for (const address of addresses) {
+      const member = byEmail.get(address);
+      if (member) return member;
+    }
   }
 
   const needle = normalizeText(raw);
@@ -123,7 +132,7 @@ export function findMemberByNameOrEmail(
   if (byFullName) return byFullName;
 
   // 4. Texte nettoyé des balises/parenthèses (ex. "Camille (DPO)", "Claire (Finance)")
-  const cleaned = normalizeText(raw.replace(/<[^>]*>/g, ' ').replace(/\([^)]*\)/g, ' '));
+  const cleaned = normalizeText(raw.replace(/<[^<>]*>|\([^()]*\)/g, ' '));
   if (!cleaned) return undefined;
 
   const byCleanedExact = org.find(
@@ -142,13 +151,7 @@ export function findMemberByNameOrEmail(
   }
 
   // 6. Présence d'un nom complet (>= 2 mots) en limite de mot dans le texte
-  const contained = org
-    .filter((m) => {
-      const full = normalizeText(m.name);
-      if (!full.includes(' ')) return false;
-      return new RegExp(`(^|[^a-z0-9])${escapeRegExp(full)}([^a-z0-9]|$)`).test(cleaned);
-    })
-    .sort((a, b) => b.name.length - a.name.length);
+  const contained = org.filter((m) => containsFullName(cleaned, normalizeText(m.name)));
   if (contained.length === 1) return contained[0];
 
   return undefined;
