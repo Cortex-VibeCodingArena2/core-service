@@ -46,6 +46,26 @@ function scriptedLlm(reply: object): LlmClient {
   };
 }
 
+test('normalizes generated Markdown and validates a draft with an existing long rule', async () => {
+  const { request, governance, validate } = makeApp(scriptedLlm({
+    title: '**Rejets SEPA**',
+    steps: ['1. **Décision** :', '- Si le statut est terminal : rapprocher la notification.', '- Sinon : attendre.'],
+    rules: [{ text: 'Ne **jamais** rejouer sans accord.', severity: 'critical' }],
+  }));
+  const response = await request('/processes/draft', 'POST', { reportText });
+  assert.equal(response.status, 201);
+  const { process } = await response.json() as { process: ProcessRecord };
+  assert.equal(process.title, 'Rejets SEPA');
+  assert.deepEqual(process.steps, ['Décision : Si le statut est terminal : rapprocher la notification. Sinon : attendre.']);
+  assert.equal(process.rules[0]?.text, 'Ne jamais rejouer sans accord.');
+  const rules = [{ id: 'legacy-rule', severity: 'critical' as const, text: 'Vérifier le dossier avant transmission. '.repeat(16).trim() }];
+  const legacy = { ...process, rules };
+  await governance.upsertProcess(legacy);
+  const saved = await request('/processes/' + process.id, 'PUT', { ...legacy, title: 'Rejets SEPA corrigé' });
+  assert.equal(saved.status, 200);
+  assert.deepEqual((await validate(process.id)).rules, rules);
+});
+
 test('extrait les étapes numérotées d’un texte fourni sans LLM', async () => {
   const { request } = makeApp();
   for (const body of [{ topic: 'Demandes' }, { reportText: 'Trop court' }]) {

@@ -8,6 +8,7 @@ import { clearAnswerCache } from '../cache/answers.js';
 import { MAX_DOCUMENT_BYTES, UnsupportedDocumentError, extractDocumentText } from './documents.js';
 import { effectiveRules, processAncestors, withProcessHierarchy, wouldCreateCycle } from './hierarchy.js';
 import {
+  cleanLegacyProcessDraft,
   LlmUnavailableError,
   MAX_DOCUMENT_CHARS,
   detectProcessConflicts,
@@ -138,7 +139,7 @@ export function processRoutes({ governance, llm }: { governance: GovernanceStore
 
   async function respond(c: Context, process: ProcessRecord, extra: Record<string, unknown> = {}, status: 200 | 201 = 200) {
     const all = await governance.listProcesses();
-    return c.json({ process: withProcessHierarchy(process, all), ...extra }, status);
+    return c.json({ process: withProcessHierarchy(cleanLegacyProcessDraft(process), all), ...extra }, status);
   }
 
   /** Parent choisi pour un brouillon : existant, visible par l'utilisateur ; ses règles effectives sont transmises au modèle. */
@@ -189,7 +190,7 @@ export function processRoutes({ governance, llm }: { governance: GovernanceStore
     const g = await guard(c);
     if (g instanceof Response) return g;
     const all = await governance.listProcesses();
-    return c.json({ processes: visibleProcessesForUser(g.profile, g.org, all).map((p) => withProcessHierarchy(p, all)) });
+    return c.json({ processes: visibleProcessesForUser(g.profile, g.org, all).map((p) => withProcessHierarchy(cleanLegacyProcessDraft(p), all)) });
   });
 
   app.get('/processes/:id/versions', async (c) => {
@@ -316,8 +317,19 @@ export function processRoutes({ governance, llm }: { governance: GovernanceStore
     if (g instanceof Response) return g;
     const existing = await editable(c, g);
     if (existing instanceof Response) return existing;
-    const parsed = processWriteSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ error: 'invalid_body' }, 400);
+    // A previously generated draft may predate the current editor limits.
+    const parsed = processWriteSchema.extend({
+      steps: z.array(z.string().trim().min(1).max(Math.max(500, ...existing.steps.map((step) => step.length))))
+        .min(1).max(Math.max(20, existing.steps.length)),
+      rules: z.array(ruleSchema.extend({
+        text: z.string().trim().min(1).max(Math.max(500, ...existing.rules.map((rule) => rule.text.length))),
+      })).max(Math.max(20, existing.rules.length)).default([]),
+      sourceLabel: z.string().trim().max(Math.max(300, existing.sourceLabel.length)).default('Édition manuelle'),
+    }).safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      const fields = [...new Set(parsed.error.issues.map((issue) => issue.path.join('.')).filter(Boolean))];
+      return c.json({ error: 'invalid_body', ...(fields.length ? { reason: `Champs à corriger : ${fields.join(', ')}.` } : {}) }, 400);
+    }
     const d = parsed.data;
 
     const isDirection = isDirectionRole(g.profile.role);
