@@ -1,12 +1,3 @@
-import { DEMO_PROFILES } from './profiles.js';
-
-const escapeHtml = (value: string) =>
-  value.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch] ?? ch));
-
-const USER_OPTIONS = Object.values(DEMO_PROFILES)
-  .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} — ${escapeHtml(p.team)}</option>`)
-  .join('');
-
 // Page de démo locale (GET /demo, désactivée si NODE_ENV=production) : discuter avec l'agent,
 // voir les outils appelés, les sources citées et les compteurs du cache. Le vrai front est ailleurs.
 export const DEMO_PAGE = String.raw`<!DOCTYPE html>
@@ -48,11 +39,9 @@ export const DEMO_PAGE = String.raw`<!DOCTYPE html>
   <section class="card">
     <div id="log"></div>
     <form id="f">
-      <select id="user" title="Utilisateur (x-user-id)">
-        ${USER_OPTIONS}
-      </select>
+      <select id="user" title="Utilisateur (x-user-id)"></select>
       <input id="q" placeholder="Pose une question…" autocomplete="off" required>
-      <button id="send">Envoyer</button>
+      <button id="send" disabled>Envoyer</button>
       <button type="button" class="ghost" id="reset" title="Nouvelle conversation">↺</button>
     </form>
     <div class="chips" id="chips"></div>
@@ -62,8 +51,11 @@ export const DEMO_PAGE = String.raw`<!DOCTYPE html>
     <div class="card"><h2>Conversation</h2><dl id="conv"></dl></div>
   </aside>
 </main>
-<script>
-const examples = [
+<script src="/demo.js" defer></script>
+</body>
+</html>`;
+
+export const DEMO_SCRIPT = String.raw`const examples = [
   'Comment on déploie la facturation ?',
   'Quelle est la situation de la trésorerie ?',
   'Combien de temps on garde les CV ?',
@@ -73,7 +65,11 @@ const examples = [
 ];
 const $ = (id) => document.getElementById(id);
 let history = [], skills = [];
-const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
+const safeUrl = (value) => {
+  try { const url = new URL(value); return ['http:', 'https:'].includes(url.protocol) ? url.href : null; }
+  catch { return null; }
+};
 
 function md(text) {
   const lines = esc(text).split('\n'); const out = []; let table = null;
@@ -95,7 +91,7 @@ function md(text) {
   return out.join('');
 }
 
-function row(dl, pairs) { dl.innerHTML = pairs.map(([k, v]) => '<dt>' + k + '</dt><dd>' + v + '</dd>').join(''); }
+function row(dl, pairs) { dl.innerHTML = pairs.map(([k, v]) => '<dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd>').join(''); }
 const n = (x) => Number(x).toLocaleString('fr-FR');
 const euro = (x) => Number(x).toLocaleString('fr-FR', { minimumFractionDigits: 4, maximumFractionDigits: 4 }) + ' €';
 async function refreshCosts() {
@@ -114,6 +110,7 @@ async function refreshCosts() {
 function add(cls, html) { const d = document.createElement('div'); d.className = 'msg ' + cls; d.innerHTML = html; $('log').append(d); d.scrollIntoView({ block: 'end' }); return d; }
 
 async function ask(question) {
+  if (!$('user').value || $('send').disabled) return;
   $('send').disabled = true;
   add('user', esc(question));
   const bot = add('bot', ''); const tools = document.createElement('div'); tools.className = 'tools';
@@ -143,9 +140,12 @@ async function ask(question) {
           meta.innerHTML = (j.cached ? '<b class="ok">⚡ servie par le cache de réponses</b> · ' : '') +
             secs + ' s · ' + n(j.usage.llmCalls) + ' appel(s) · ' + n(j.usage.promptTokens) + ' tokens d\'entrée (' + n(j.usage.cachedTokens) + ' en cache) · ' + n(j.usage.completionTokens) + ' de sortie' +
             (j.skills.length ? ' · skills : ' + esc(j.skills.join(', ')) : '') +
-            '<ol class="sources">' + j.sources.map((s) => '<li id="src-' + s.id + '"><b>[' + s.id + ']</b> ' +
-              (s.url ? '<a href="' + esc(s.url) + '" target="_blank" rel="noreferrer">' + esc(s.title || s.documentKey) + '</a>' : esc(s.title || s.documentKey)) +
-              ' <span class="meta">' + esc(s.contentType) + (s.author ? ' · ' + esc(s.author) : '') + ' · ' + s.timestamp.slice(0, 10) + '</span></li>').join('') + '</ol>';
+            '<ol class="sources">' + j.sources.map((s) => {
+              const url = safeUrl(s.url), id = esc(s.id), title = esc(s.title || s.documentKey);
+              return '<li id="src-' + id + '"><b>[' + id + ']</b> ' +
+                (url ? '<a href="' + esc(url) + '" target="_blank" rel="noreferrer">' + title + '</a>' : title) +
+                ' <span class="meta">' + esc(s.contentType) + (s.author ? ' · ' + esc(s.author) : '') + ' · ' + esc(s.timestamp.slice(0, 10)) + '</span></li>';
+            }).join('') + '</ol>';
         }
       }
     }
@@ -157,7 +157,14 @@ $('f').addEventListener('submit', (e) => { e.preventDefault(); const q = $('q').
 $('reset').addEventListener('click', () => { history = []; skills = []; $('log').innerHTML = ''; refreshCosts(); });
 $('user').addEventListener('change', () => $('reset').click());
 for (const ex of examples) { const b = document.createElement('button'); b.type = 'button'; b.className = 'ghost'; b.textContent = ex; b.onclick = () => ask(ex); $('chips').append(b); }
-refreshCosts();
-</script>
-</body>
-</html>`;
+async function loadDemoUsers() {
+  try {
+    const response = await fetch('/demo/users');
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const users = await response.json();
+    for (const { id, label } of users) $('user').append(new Option(label, id));
+    $('send').disabled = !$('user').value;
+  } catch { $('log').textContent = 'Les comptes de démonstration sont indisponibles.'; }
+}
+loadDemoUsers();
+refreshCosts();`;

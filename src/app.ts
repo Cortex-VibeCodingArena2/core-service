@@ -60,7 +60,7 @@ export function createApp({
     contentSecurityPolicy: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] },
     referrerPolicy: 'no-referrer',
   });
-  // /demo pose sa propre CSP (script inline) ; toutes les autres routes gardent la CSP stricte.
+  // /demo pose sa propre CSP pour ses ressources locales ; les autres routes gardent la CSP stricte.
   app.use((c, next) => (c.req.path === '/demo' ? next() : secure(c, next)));
 
   app.get('/healthz', (c) => c.json({ status: 'ok' }));

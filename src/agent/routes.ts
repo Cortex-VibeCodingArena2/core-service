@@ -5,10 +5,10 @@ import { z } from 'zod';
 import { getCostInsights } from '../cache/stats.js';
 import type { KnowledgeStore } from '../rag/types.js';
 import { demoDpoContact } from '../demo-data.js';
-import { DEMO_PAGE } from './demo-page.js';
+import { DEMO_PAGE, DEMO_SCRIPT } from './demo-page.js';
 import { FAKE_PASSAGES } from './fake-rag-data.js';
 import { runAgent } from './loop.js';
-import { resolveProfile } from './profiles.js';
+import { DEMO_PROFILES, resolveProfile } from './profiles.js';
 import type { LlmClient, LookupProcesses, SearchKnowledge } from './types.js';
 
 export type AgentDeps = {
@@ -167,9 +167,11 @@ export function agentRoutes(deps: AgentDeps) {
   // Page de démo locale : jamais en production (le core n'est joignable que via la gateway).
   if (process.env['NODE_ENV'] !== 'production') {
     app.get('/demo', (c) => {
-      c.header('Content-Security-Policy', "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'");
+      c.header('Content-Security-Policy', "default-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'");
       return c.html(DEMO_PAGE);
     });
+    app.get('/demo.js', (c) => c.body(DEMO_SCRIPT, 200, { 'Content-Type': 'text/javascript; charset=utf-8' }));
+    app.get('/demo/users', (c) => c.json(Object.values(DEMO_PROFILES).map(({ id, name, team }) => ({ id, label: `${name} — ${team}` }))));
   }
   return app;
 }

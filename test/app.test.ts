@@ -23,6 +23,34 @@ test('healthz, readyz and internal auth', async () => {
   assert.equal((await app.request('/readyz')).status, 503);
 });
 
+test('the development demo serves its same-origin script separately and stays disabled in production', async (t) => {
+  const previous = process.env.NODE_ENV;
+  t.after(() => {
+    if (previous === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous;
+  });
+  const options = { internalToken: TOKEN, agent: { llm: createFakeLlm(), search: async () => [] } };
+  process.env.NODE_ENV = 'development';
+  const dev = createApp(options);
+  const page = await dev.request('/demo');
+  assert.equal(page.status, 200);
+  assert.doesNotMatch(page.headers.get('content-security-policy') ?? '', /script-src[^;]*unsafe-inline/);
+  assert.match(await page.text(), /<script src="\/demo\.js" defer><\/script>/);
+  const script = await dev.request('/demo.js');
+  assert.equal(script.status, 200);
+  assert.match(script.headers.get('content-type') ?? '', /^text\/javascript/);
+  assert.match(await script.text(), /async function ask\(/);
+  const users = await dev.request('/demo/users');
+  assert.equal(users.status, 200);
+  assert.deepEqual(await users.json(), Object.values(DEMO_PROFILES).map(({ id, name, team }) => ({ id, label: `${name} — ${team}` })));
+
+  process.env.NODE_ENV = 'production';
+  const prod = createApp(options);
+  assert.equal((await prod.request('/demo')).status, 404);
+  assert.equal((await prod.request('/demo.js')).status, 404);
+  assert.equal((await prod.request('/demo/users')).status, 404);
+});
+
 test('end-to-end RAG + Agent: ingest populates searchKnowledge, streams /chat, and invalidates cache', async () => {
   clearAnswerCache();
   const store = new MemoryKnowledgeStore();
