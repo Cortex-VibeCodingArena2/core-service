@@ -82,3 +82,16 @@ export function withRecipients(
     readBy: alert.readBy ?? [],
   };
 }
+
+/**
+ * Complète les `recipients` d'une alerte s'ils sont encore vides (ex. alertes pré-chargées/seedées
+ * ou migrées avant le routage par organigramme), sans toucher aux alertes déjà routées.
+ */
+export function ensureAlertRecipients(
+  alert: AlertRecord,
+  org: readonly OrgMember[],
+  processes: readonly ProcessRecord[] = [],
+): AlertRecord {
+  if (alert.recipients.length > 0 || org.length === 0) return alert;
+  return withRecipients(alert, org, processes);
+}

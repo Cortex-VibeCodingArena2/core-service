@@ -25,19 +25,30 @@ function pickSkill(question: string): string | undefined {
 }
 
 /** Extrait les passages « [Sn] titre | … \n extrait » d'un texte de contexte ou de résultat d'outil. */
-function passagesIn(text: string): { id: string; title: string; excerpt: string }[] {
-  const found: { id: string; title: string; excerpt: string }[] = [];
+type FakePassage = { id: string; title: string; excerpt: string; legal: boolean };
+
+function passagesIn(text: string): FakePassage[] {
+  const found: FakePassage[] = [];
   for (const block of text.split(/\n(?=\[S\d+\] )/)) {
     const trimmed = block.trim();
     const prefix = /^\[(S\d+)\] /.exec(trimmed);
     const lineEnd = trimmed.indexOf('\n');
     if (!prefix || lineEnd < 0) continue;
-    const title = trimmed.slice(prefix[0].length, lineEnd).split('|', 1)[0]!.trim();
+    const header = trimmed.slice(prefix[0].length, lineEnd);
+    const title = header.split('|', 1)[0]!.trim();
     const excerpt = trimmed.slice(lineEnd + 1).trim().split('\n\n', 1)[0]!.replace(/\s+/g, ' ');
-    found.push({ id: prefix[1]!, title, excerpt });
+    found.push({ id: prefix[1]!, title, excerpt, legal: header.includes('corpus : juridique') });
   }
   return found;
 }
+
+/** Question juridique (skill conformite) : les textes de loi passent avant les documents internes. */
+export function rankFakePassages(passages: FakePassage[], skill: string | undefined): FakePassage[] {
+  if (skill !== 'conformite') return passages;
+  return [...passages.filter((p) => p.legal), ...passages.filter((p) => !p.legal)];
+}
+
+export const fakePassagesIn = passagesIn;
 
 export function createFakeLlm(): LlmClient {
   const seenPrefixes = new Set<string>();
@@ -65,7 +76,7 @@ export function createFakeLlm(): LlmClient {
       }
 
       const passages = [system, ...messages.filter((m) => m.role === 'tool').map((m) => m.content)].flatMap(passagesIn);
-      const top = passages.slice(0, 3);
+      const top = rankFakePassages(passages, skill).slice(0, 3);
       const answer = top.length === 0
         ? "Je n'ai trouvé aucun document pertinent dans la base. Je te conseille de poser la question à la personne responsable du sujet."
         : [

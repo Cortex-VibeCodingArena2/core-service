@@ -130,3 +130,40 @@ test('lève une erreur HTTP 401 avec un extrait du corps limité à 500 caractè
     message: `Mistral 401: ${body.slice(0, 500)}`,
   });
 });
+
+test('réessaie après un 429 en respectant retry-after, puis réussit', async () => {
+  const waits: number[] = [];
+  let calls = 0;
+  const client = createMistralClient({
+    apiKey: 'cle-test',
+    model: 'mistral-medium-latest',
+    sleep: async (ms) => { waits.push(ms); },
+    fetchImpl: async () => {
+      calls++;
+      if (calls === 1) return new Response('rate limited', { status: 429, headers: { 'retry-after': '2' } });
+      if (calls === 2) return new Response('oops', { status: 503 });
+      return sse('data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n');
+    },
+  });
+  const chunks = await collect(client.stream({ messages: [{ role: 'user', content: 'x' }], tools: [] }));
+  assert.equal(calls, 3);
+  assert.deepEqual(waits, [2_000, 2_000]);
+  assert.deepEqual(chunks.filter((c) => c.type === 'text'), [{ type: 'text', text: 'ok' }]);
+});
+
+test('abandonne après maxRetries et ne réessaie pas une erreur 400', async () => {
+  let calls = 0;
+  const limited = createMistralClient({
+    apiKey: 'cle-test', model: 'm', maxRetries: 2, sleep: async () => undefined,
+    fetchImpl: async () => { calls++; return new Response('rate limited', { status: 429 }); },
+  });
+  await assert.rejects(collect(limited.stream({ messages: [{ role: 'user', content: 'x' }], tools: [] })), /Mistral 429/);
+  assert.equal(calls, 3);
+  calls = 0;
+  const invalid = createMistralClient({
+    apiKey: 'cle-test', model: 'm', sleep: async () => undefined,
+    fetchImpl: async () => { calls++; return new Response('bad', { status: 400 }); },
+  });
+  await assert.rejects(collect(invalid.stream({ messages: [{ role: 'user', content: 'x' }], tools: [] })), /Mistral 400/);
+  assert.equal(calls, 1);
+});

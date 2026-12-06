@@ -7,7 +7,9 @@ export function tryParseJson(raw: string): Record<string, unknown> | null {
   if (start === -1 || end <= start) return null;
   try {
     const parsed = JSON.parse(raw.slice(start, end + 1));
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
   } catch {
     return null;
   }
