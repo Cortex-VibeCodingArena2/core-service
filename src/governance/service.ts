@@ -481,11 +481,11 @@ export function normalizeEvidenceText(text: string): string {
   return text
     .normalize('NFC')
     .replace(/[\u2018\u2019\u201A\u201B\u02BC`]/g, "'")
-    .replace(/«\s*/g, '"')
-    .replace(/\s*»/g, '"')
+    .replace(/\s+/g, ' ')
+    .replace(/« ?/g, '"')
+    .replace(/ ?»/g, '"')
     .replace(/[\u201C\u201D\u201E\u201F]/g, '"')
     .toLowerCase()
-    .replace(/\s+/g, ' ')
     .trim();
 }
 
@@ -504,6 +504,15 @@ function stripOuterQuotes(text: string): string {
   return trimmed;
 }
 
+function trimEvidenceFragment(fragment: string): string {
+  const padding = /["' ]/;
+  let start = 0;
+  let end = fragment.length;
+  while (start < end && padding.test(fragment.charAt(start))) start++;
+  while (end > start && padding.test(fragment.charAt(end - 1))) end--;
+  return fragment.slice(start, end);
+}
+
 export function evidenceMatchesEvent(
   evidence: string,
   event: Pick<CanonicalEvent, 'title' | 'content'>,
@@ -514,8 +523,8 @@ export function evidenceMatchesEvent(
   }
   // Le modèle relie souvent deux passages par « ... » : chaque fragment doit figurer dans l'événement.
   const fragments = needle
-    .split(/\s*(?:\[\s*(?:\.\.\.|…)\s*\]|\(\s*(?:\.\.\.|…)\s*\)|\.{3,}|…)\s*/)
-    .map((fragment) => fragment.replace(/^["'\s]+|["'\s]+$/g, '').trim())
+    .split(/\[ ?(?:\.{3}|…) ?\]|\( ?(?:\.{3}|…) ?\)|\.{3,}|…/)
+    .map(trimEvidenceFragment)
     .filter((fragment) => fragment.length > 0);
   if (fragments.length === 0) return false;
 

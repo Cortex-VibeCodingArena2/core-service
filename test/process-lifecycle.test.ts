@@ -66,6 +66,18 @@ test('normalizes generated Markdown and validates a draft with an existing long 
   assert.deepEqual((await validate(process.id)).rules, rules);
 });
 
+test('converts only complete HTTP(S) Markdown links in drafts', async () => {
+  const { request } = makeApp(scriptedLlm({
+    summary: '[Guide](https://example.test/guide) et [Wiki](http://[::1]/wiki).',
+    steps: ['Conserver [cette note] et [lien incomplet](https://example.test', 'Ignorer [un chemin](/wiki).'],
+  }));
+  const response = await request('/processes/draft', 'POST', { reportText });
+  assert.equal(response.status, 201);
+  const { process } = await response.json() as { process: ProcessRecord };
+  assert.equal(process.summary, 'Guide (https://example.test/guide) et Wiki (http://[::1]/wiki).');
+  assert.deepEqual(process.steps, ['Conserver [cette note] et [lien incomplet](https://example.test', 'Ignorer [un chemin](/wiki).']);
+});
+
 test('extrait les étapes numérotées d’un texte fourni sans LLM', async () => {
   const { request } = makeApp();
   for (const body of [{ topic: 'Demandes' }, { reportText: 'Trop court' }]) {

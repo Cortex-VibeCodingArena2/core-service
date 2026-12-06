@@ -48,10 +48,35 @@ export function referenceProcesses(
 // Normalisation de la sortie du modèle
 // ---------------------------------------------------------------------------
 
+function plainMarkdownLinks(text: string): string {
+  const linkStart = /\[([^\]\n]*)(?:\]\((https?:\/\/))?/g;
+  const parts: string[] = [];
+  let previousLinkEnd = 0;
+  let urlEnd = 0;
+
+  for (let match = linkStart.exec(text); match; match = linkStart.exec(text)) {
+    const [, label, protocol] = match;
+    if (!label || !protocol) continue;
+
+    const urlBodyStart = linkStart.lastIndex;
+    // Reuse the boundary for overlapping candidates in an unterminated URL.
+    urlEnd = Math.max(urlEnd, urlBodyStart);
+    while (urlEnd < text.length && !/[)\s]/.test(text.charAt(urlEnd))) urlEnd++;
+    if (urlEnd === urlBodyStart || text.charAt(urlEnd) !== ')') continue;
+
+    const url = protocol + text.slice(urlBodyStart, urlEnd);
+    parts.push(text.slice(previousLinkEnd, match.index), `${label} (${url})`);
+    previousLinkEnd = urlEnd + 1;
+    linkStart.lastIndex = previousLinkEnd;
+  }
+
+  parts.push(text.slice(previousLinkEnd));
+  return parts.join('');
+}
+
 function plainProcessText(text: string): string {
-  return text
-    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
-    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, '$1 ($2)')
+  const withoutHeadings = text.replace(/^\s{0,3}#{1,6}\s+/gm, '');
+  return plainMarkdownLinks(withoutHeadings)
     .replace(/(\*\*|__|\x60)([^\n]+?)\1/g, '$2')
     .trim();
 }

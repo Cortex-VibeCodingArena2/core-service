@@ -742,6 +742,7 @@ test('evidenceMatchesEvent normalizes case, whitespace, typographic quotes/apost
 
   // Casse + apostrophes typographiques + espaces compressés + guillemets unifiés
   assert.equal(evidenceMatchesEvent('« ok à l’oral »', evt), true);
+  assert.equal(evidenceMatchesEvent('«\t ok à l’oral\n\u00A0»', evt), true);
   assert.equal(evidenceMatchesEvent('“OK à l’oral”', evt), true);
   assert.equal(evidenceMatchesEvent('ok à l’oral', evt), true);
   assert.equal(evidenceMatchesEvent('pour le bdc 6 800 € ht', evt), true);
@@ -1075,6 +1076,8 @@ test('evidenceMatchesEvent accepts quotes stitched with an ellipsis only when ev
   );
   assert.equal(evidenceMatchesEvent('nouveau compte FR76 •••• 4821 … pas fait de contre-appel', evt), true);
   assert.equal(evidenceMatchesEvent('nouveau compte FR76 [...] pas fait de contre-appel', evt), true);
+  assert.equal(evidenceMatchesEvent(`« nouveau compte FR76 » (\t … \n) 'pas fait de contre-appel'`, evt), true);
+  assert.equal(evidenceMatchesEvent('nouveau compte FR76 [....] pas fait de contre-appel', evt), false);
   assert.equal(evidenceMatchesEvent('nouveau compte FR76 ... contre-appel enregistré effectué', evt), false);
   assert.equal(evidenceMatchesEvent('...', evt), false);
   assert.equal(evidenceMatchesEvent('ab ... pas fait de contre-appel', evt), false);
