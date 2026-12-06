@@ -20,14 +20,14 @@ export const SEED_ORG_MEMBERS: OrgMember[] = [
   {
     id: 'alexandre',
     name: 'Alexandre Moreau',
-    email: 'alexandre@cortex-demo.fr',
+    email: 'alexandre@ajna.fr',
     role: 'direction',
     department: 'Direction',
   },
   {
     id: 'claire',
     name: 'Claire Laurent',
-    email: 'claire@cortex-demo.fr',
+    email: 'claire@ajna.fr',
     role: 'finance',
     department: 'Finance',
     managerId: 'alexandre',
@@ -35,7 +35,7 @@ export const SEED_ORG_MEMBERS: OrgMember[] = [
   {
     id: 'thomas',
     name: 'Thomas Bernard',
-    email: 'thomas@cortex-demo.fr',
+    email: 'thomas@ajna.fr',
     role: 'tech',
     department: 'Tech',
     managerId: 'alexandre',
@@ -43,7 +43,7 @@ export const SEED_ORG_MEMBERS: OrgMember[] = [
   {
     id: 'camille',
     name: 'Camille Petit',
-    email: 'camille@cortex-demo.fr',
+    email: 'camille@ajna.fr',
     role: 'dpo',
     department: 'RH / Juridique',
     managerId: 'alexandre',
@@ -51,7 +51,7 @@ export const SEED_ORG_MEMBERS: OrgMember[] = [
   {
     id: 'marc',
     name: 'Marc Lefèvre',
-    email: 'marc.lefevre@cortex-demo.fr',
+    email: 'marc.lefevre@ajna.fr',
     role: 'tech',
     department: 'Tech',
     managerId: 'thomas',
@@ -59,7 +59,7 @@ export const SEED_ORG_MEMBERS: OrgMember[] = [
   {
     id: 'sophie',
     name: 'Sophie Garnier',
-    email: 'sophie.garnier@cortex-demo.fr',
+    email: 'sophie.garnier@ajna.fr',
     role: 'finance',
     department: 'Finance',
     managerId: 'claire',
@@ -67,7 +67,7 @@ export const SEED_ORG_MEMBERS: OrgMember[] = [
   {
     id: 'lucas',
     name: 'Lucas Roux',
-    email: 'lucas.roux@cortex-demo.fr',
+    email: 'lucas.roux@ajna.fr',
     role: 'tech',
     department: 'Tech',
     managerId: 'thomas',
@@ -104,7 +104,7 @@ export function findMemberByNameOrEmail(
   const raw = text.trim();
   if (!raw) return undefined;
 
-  // 1. E-mail exact ou extrait (ex. "Marc Lefèvre <marc.lefevre@cortex-demo.fr>")
+  // 1. E-mail exact ou extrait (ex. "Marc Lefèvre <marc.lefevre@ajna.fr>")
   const addresses = raw.toLowerCase().split(/[\s<>,"'()]+/).filter((token) => token.includes('@'));
   if (addresses.length > 0) {
     const byEmail = new Map<string, OrgMember>();

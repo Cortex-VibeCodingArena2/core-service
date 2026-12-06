@@ -43,7 +43,7 @@ describe('contexte', () => {
     const system = messages[0]!;
     assert.equal(system.role, 'system');
     assert.ok(system.content.startsWith(stablePrefix));
-    const order = ['Tu es Cortex', 'Skills disponibles', 'CONTENU-SKILL', thomas.name, 'EXTRAIT-PASSAGE'].map((marker) => system.content.indexOf(marker));
+    const order = ['Tu es Ajna', 'Skills disponibles', 'CONTENU-SKILL', thomas.name, 'EXTRAIT-PASSAGE'].map((marker) => system.content.indexOf(marker));
     assert.ok(order.every((pos) => pos >= 0), 'tous les blocs sont présents');
     assert.deepEqual(order, [...order].sort((a, b) => a - b), 'blocs 1 à 5 dans l\'ordre');
     assert.deepEqual(messages.slice(1).map((m) => m.content), ['QUESTION-AVANT', 'REPONSE-AVANT', 'QUESTION-COURANTE']);

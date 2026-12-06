@@ -211,14 +211,14 @@ test('role permissions block treasury leak to tech while allowing finance and di
     source_id: 'tresorerie-t1',
     title: 'Trésorerie T1',
     content: 'Disponible : 184 250 €, projection février 162 400 €, seuil 150 000 €, dérive cloud +12 %.',
-    permissions: { visibility: 'restricted', read_users: ['claire'], read_emails: ['claire@cortex-demo.fr'], read_roles: ['direction', 'finance'], read_services: [] },
+    permissions: { visibility: 'restricted', read_users: ['claire'], read_emails: ['claire@ajna.fr'], read_roles: ['direction', 'finance'], read_services: [] },
     metadata: { treasury_available_eur: 184250, treasury_projection_feb_eur: 162400, treasury_threshold_eur: 150000, cloud_drift_pct: 12 },
   });
   const sepsDoc = event({
     owner_user_id: 'marc',
     source_id: 'ticket-tech-042',
     content_type: 'ticket',
-    author: { id: 'marc', name: 'Marc Lefèvre', email: 'marc.lefevre@cortex-demo.fr', role: 'tech', service: 'Tech' },
+    author: { id: 'marc', name: 'Marc Lefèvre', email: 'marc.lefevre@ajna.fr', role: 'tech', service: 'Tech' },
     title: 'TECH-042 : Documenter l API facturation SEPA',
     content: 'Documenter les endpoints OpenAPI de facturation SEPA.',
     permissions: { visibility: 'domain', read_users: ['thomas'], read_emails: [], read_roles: ['tech', 'direction'], read_services: [] },

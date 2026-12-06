@@ -52,8 +52,8 @@ const ALL_PROCS = [...SEED_PROCESSES, TECH_PROC, FINANCE_PROC];
 test('findMemberByNameOrEmail matches name, accents, email, header format, id, and unique first name', () => {
   assert.equal(findMemberByNameOrEmail(SEED_ORG_MEMBERS, 'Marc Lefèvre')?.id, 'marc');
   assert.equal(findMemberByNameOrEmail(SEED_ORG_MEMBERS, 'marc lefevre')?.id, 'marc');
-  assert.equal(findMemberByNameOrEmail(SEED_ORG_MEMBERS, 'marc.lefevre@cortex-demo.fr')?.id, 'marc');
-  assert.equal(findMemberByNameOrEmail(SEED_ORG_MEMBERS, 'Marc Lefèvre <marc.lefevre@cortex-demo.fr>')?.id, 'marc');
+  assert.equal(findMemberByNameOrEmail(SEED_ORG_MEMBERS, 'marc.lefevre@ajna.fr')?.id, 'marc');
+  assert.equal(findMemberByNameOrEmail(SEED_ORG_MEMBERS, 'Marc Lefèvre <marc.lefevre@ajna.fr>')?.id, 'marc');
   assert.equal(findMemberByNameOrEmail(SEED_ORG_MEMBERS, 'claire')?.id, 'claire');
   assert.equal(findMemberByNameOrEmail(SEED_ORG_MEMBERS, 'Alexandre')?.id, 'alexandre');
   assert.equal(findMemberByNameOrEmail(SEED_ORG_MEMBERS, 'Camille (DPO)')?.id, 'camille');
@@ -131,7 +131,7 @@ test('resolveAlertRecipients routes process_drift to process owner + drift autho
 
   // Écart Finance commis par Sophie (manager Claire) sur un processus détenu par Claire
   const financeDrift = resolveAlertRecipients(
-    { kind: 'process_drift', relatedProcessId: FINANCE_PROC.id, relatedPerson: 'sophie.garnier@cortex-demo.fr' },
+    { kind: 'process_drift', relatedProcessId: FINANCE_PROC.id, relatedPerson: 'sophie.garnier@ajna.fr' },
     SEED_ORG_MEMBERS,
     ALL_PROCS,
   );

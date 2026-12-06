@@ -5,7 +5,7 @@ export const DEMO_PAGE = String.raw`<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cortex — démo de l'agent</title>
+<title>Ajna — démo de l'agent</title>
 <style>
   :root { --bg:#f6f5f2; --card:#fff; --ink:#1d1d1f; --muted:#6b6b70; --line:#e4e2dc; --accent:#3d5afe; --ok:#1b8a5a; }
   * { box-sizing: border-box; }
@@ -34,7 +34,7 @@ export const DEMO_PAGE = String.raw`<!DOCTYPE html>
 </style>
 </head>
 <body>
-<header><h1>Cortex · agent</h1><span>démo locale du core-service — POST /chat en SSE</span></header>
+<header><h1>Ajna · agent</h1><span>démo locale du core-service — POST /chat en SSE</span></header>
 <main>
   <section class="card">
     <div id="log"></div>
@@ -61,7 +61,7 @@ export const DEMO_SCRIPT = String.raw`const examples = [
   'Combien de temps on garde les CV ?',
   'Que se passe-t-il si Marc Lefèvre est absent ?',
   'Tâche TECH-042 : documenter l’API SEPA',
-  'Combien nous coûte Cortex et combien le cache fait-il économiser ?',
+  'Combien nous coûte Ajna et combien le cache fait-il économiser ?',
 ];
 const $ = (id) => document.getElementById(id);
 let history = [], skills = [];

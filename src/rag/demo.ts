@@ -7,8 +7,8 @@ import { MemoryKnowledgeStore } from './store/memory.js';
 
 const [question = 'article 33 RGPD', identity = 'thomas'] = process.argv.slice(2);
 const users = {
-  thomas: { id: 'thomas', email: 'thomas@cortex-demo.fr', domain: 'cortex-demo.fr', role: 'tech' },
-  claire: { id: 'claire', email: 'claire@cortex-demo.fr', domain: 'cortex-demo.fr', role: 'finance' },
+  thomas: { id: 'thomas', email: 'thomas@ajna.fr', domain: 'ajna.fr', role: 'tech' },
+  claire: { id: 'claire', email: 'claire@ajna.fr', domain: 'ajna.fr', role: 'finance' },
   visiteur: { id: 'visiteur', email: 'visiteur@externe.example', domain: 'externe.example', role: 'externe' },
 };
 if (!(identity in users)) throw new Error('Choisis thomas, claire ou visiteur.');

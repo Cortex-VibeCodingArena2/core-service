@@ -3,7 +3,7 @@ import type { UserProfile } from './types.js';
 
 // Profils de démo lus dans le repo `demo-data` (alignés avec authentication-service, integration-service et le front).
 // La gateway transmet x-user-id, x-user-role et x-user-email issus du JWT vérifié.
-export const DEMO_DOMAIN = demoCompany()?.domain ?? 'cortex-demo.fr';
+export const DEMO_DOMAIN = demoCompany()?.domain ?? 'ajna.fr';
 
 const demo = (id: string, name: string, local: string, role: string, team: string): UserProfile => ({
   id, name, role, team, email: `${local}@${DEMO_DOMAIN}`, domain: DEMO_DOMAIN,

@@ -42,7 +42,7 @@ test('envoie la requête et émet deux deltas de texte, puis l’usage', async (
         messages,
         stream: true,
         temperature: 0.2,
-        prompt_cache_key: 'cortex-test',
+        prompt_cache_key: 'ajna-test',
       });
       return sse(
         ': commentaire\r\n\r\nda',
@@ -59,7 +59,7 @@ test('envoie la requête et émet deux deltas de texte, puis l’usage', async (
   assert.deepEqual(await collect(client.stream({
     messages: [...messages],
     tools: [],
-    promptCacheKey: 'cortex-test',
+    promptCacheKey: 'ajna-test',
     signal,
   })), [
     { type: 'text', text: 'Bonjour' },

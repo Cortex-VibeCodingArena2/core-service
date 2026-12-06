@@ -8,7 +8,7 @@ import type { AlertRecord, GovernanceStore, OrgMember, ProcessRecord, ProcessVer
 
 export const SEED_ROOT_PROCESS_ID = 'proc-company-00';
 
-const companyDomain = demoCompany()?.domain ?? 'cortex-demo.fr';
+const companyDomain = demoCompany()?.domain ?? 'ajna.fr';
 const personas = demoPersonas() ?? [];
 const personaName = (id: string, fallback: string) => personas.find((p) => p.id === id)?.name ?? fallback;
 const personaEmail = (id: string, fallback: string) => personas.find((p) => p.id === id)?.email ?? fallback;
