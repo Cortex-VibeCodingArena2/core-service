@@ -6,14 +6,17 @@ import { z } from 'zod';
 import { agentRoutes, type AgentDeps } from './agent/routes.js';
 import { onDocumentsChanged as defaultOnChanged } from './cache/answers.js';
 import { orgImportSchema, validateOrgImport } from './governance/org.js';
+import { createGovernanceQueue, type GovernanceQueue } from './governance/queue.js';
 import { governanceRoutes } from './governance/routes.js';
 import { withRecipients } from './governance/routing.js';
 import { lookupProcesses } from './governance/processes.js';
 import { evaluateIngestedEvents } from './governance/service.js';
 import type { GovernanceStore } from './governance/types.js';
-import { ingestBatch } from './ingest/contract.js';
+import { type CanonicalEvent, documentKey, ingestBatch } from './ingest/contract.js';
 import { type Ingestor, InvalidBatch, parseEvents } from './ingest/service.js';
 import type { KnowledgeStore } from './rag/types.js';
+
+export { createGovernanceQueue, type GovernanceQueue };
 
 const internalAlertBatch = z.object({
   alerts: z.array(z.object({
@@ -35,8 +38,11 @@ interface Deps {
   onDocumentsChanged?: (keys: string[]) => Promise<void>;
   agent?: AgentDeps;
   governance?: GovernanceStore;
+  governanceQueue?: GovernanceQueue;
   isDraining?: () => boolean;
 }
+
+export type CoreApp = Hono & { governanceQueue: GovernanceQueue };
 
 function sameSecret(a: string | undefined, b: string) {
   if (!a) return false;
@@ -52,9 +58,10 @@ export function createApp({
   onDocumentsChanged = defaultOnChanged,
   agent,
   governance,
+  governanceQueue = createGovernanceQueue(),
   isDraining = () => false,
-}: Deps) {
-  const app = new Hono();
+}: Deps): CoreApp {
+  const app: CoreApp = Object.assign(new Hono(), { governanceQueue });
 
   const secure = secureHeaders({
     contentSecurityPolicy: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] },
@@ -111,11 +118,27 @@ export function createApp({
             console.error('onDocumentsChanged failed', error);
           }
         }
-        if (governance && events.length > 0) {
-          try {
-            await evaluateIngestedEvents({ events, governance, knowledgeStore: store, llm: agent?.llm });
-          } catch (error) {
-            console.error('evaluateIngestedEvents failed', error);
+        if (governance && result.changedKeys.length > 0) {
+          const changedSet = new Set(result.changedKeys);
+          const changedByKey = new Map<string, CanonicalEvent>();
+          for (const e of events) {
+            const key = documentKey(e);
+            if (!changedSet.has(key)) continue;
+            const prev = changedByKey.get(key);
+            if (!prev || new Date(e.timestamp).getTime() >= new Date(prev.timestamp).getTime()) {
+              changedByKey.set(key, e);
+            }
+          }
+          const changedEvents = [...changedByKey.values()];
+          if (changedEvents.length > 0) {
+            governanceQueue.enqueue(() =>
+              evaluateIngestedEvents({
+                events: changedEvents,
+                governance,
+                knowledgeStore: store,
+                llm: agent?.llm,
+              }),
+            );
           }
         }
         return c.json({ accepted: result.accepted, unchanged: result.unchanged, deleted: result.deleted });
@@ -131,6 +154,8 @@ export function createApp({
   }
 
   if (governance) {
+    app.get('/internal/governance/queue', (c) => c.json({ pending: governanceQueue.pending }));
+
     app.post('/internal/alerts', bodyLimit({
       maxSize: 256 * 1024,
       onError: (c) => c.json({ error: 'request_too_large' }, 413),

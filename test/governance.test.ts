@@ -452,7 +452,9 @@ test('evaluateIngestedEvents uses LLM for drift detection, respects rule severit
   const llmDrift = scriptedLlm(() =>
     JSON.stringify({
       drift: true,
+      processId: 'proc-fin-1',
       ruleId: 'r-bill-1',
+      evidence: 'confirmé la facture de 4 800 € au fournisseur',
       explanation: 'Bon de commande de 4 800 € engagé sans double validation écrite.',
     }),
   );
@@ -480,7 +482,13 @@ test('evaluateIngestedEvents uses LLM for drift detection, respects rule severit
   // 2. LLM renvoie drift: false → aucune alerte
   const gov2 = await makeStore();
   const llmNoDrift = scriptedLlm(() =>
-    JSON.stringify({ drift: false, ruleId: null, explanation: 'Double validation bien présente.' }),
+    JSON.stringify({
+      drift: false,
+      processId: null,
+      ruleId: null,
+      evidence: null,
+      explanation: 'Double validation bien présente.',
+    }),
   );
   await evaluateIngestedEvents({ events: [driftEvt], governance: gov2, llm: llmNoDrift.llm });
   assert.equal((await gov2.listAlerts()).length, 0);
@@ -543,7 +551,9 @@ test('POST /internal/ingest wires app LLM and computes recipients for drift and 
   const fakeLlm = scriptedLlm(() =>
     JSON.stringify({
       drift: true,
+      processId: 'proc-sepa-ops',
       ruleId: 'r-sepa-1',
+      evidence: 'poussé un correctif en production sur la passerelle SEPA sans revue croisée',
       explanation: 'Déploiement SEPA poussé en production sans revue croisée.',
     }),
   );
@@ -571,18 +581,34 @@ test('POST /internal/ingest wires app LLM and computes recipients for drift and 
       metadata: { topic: 'Passerelle SEPA' },
     }),
   );
+  // Message opérationnel (non document de référence) qui déclenche l'évaluation LLM d'écart,
+  // tandis que les 3 runbooks ci-dessus sont exclus de la détection d'écarts mais comptent pour le bus factor.
+  const marcHotfixMail = event({
+    source_tool: 'gmail',
+    source_id: 'sepa-hotfix-mail',
+    content_type: 'message',
+    owner_user_id: 'marc',
+    author: { id: 'marc', name: 'Marc Lefèvre', email: 'marc.lefevre@cortex-demo.fr', role: 'tech', service: 'Tech' },
+    title: 'Correctif SEPA poussé en prod',
+    content: 'J’ai poussé un correctif en production sur la passerelle SEPA sans revue croisée.',
+    metadata: {},
+  });
 
   const res = await app.request('/internal/ingest', {
     method: 'POST',
     headers: { 'x-internal-token': TOKEN, 'content-type': 'application/json' },
-    body: JSON.stringify({ events: marcDocs }),
+    body: JSON.stringify({ events: [...marcDocs, marcHotfixMail] }),
   });
   assert.equal(res.status, 200);
+  await app.governanceQueue.idle();
 
   const allAlerts = await governance.listAlerts();
-  const driftAlert = allAlerts.find((a) => a.kind === 'process_drift');
+  const driftAlerts = allAlerts.filter((a) => a.kind === 'process_drift');
+  const driftAlert = driftAlerts[0];
   const knowAlert = allAlerts.find((a) => a.kind === 'knowledge_concentration');
+  assert.equal(driftAlerts.length, 1, 'runbooks must not trigger drift alerts; only the operational mail should');
   assert.ok(driftAlert, 'LLM drift alert should be created from /internal/ingest');
+  assert.equal(driftAlert.sourceTool, 'gmail');
   assert.equal(driftAlert.severity, 'critical');
   assert.deepEqual(driftAlert.recipients.sort(), ['marc', 'thomas']);
 

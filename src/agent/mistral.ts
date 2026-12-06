@@ -55,6 +55,8 @@ export function createMistralClient({
   fetchImpl = fetch,
   temperature = 0.2,
   timeoutMs = 60_000,
+  maxRetries = 4,
+  sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
 }: {
   apiKey: string;
   model: string;
@@ -62,27 +64,40 @@ export function createMistralClient({
   fetchImpl?: typeof fetch;
   temperature?: number;
   timeoutMs?: number;
+  /** Nouvelles tentatives sur 429/5xx (limite de débit de la clé Mistral partagée). */
+  maxRetries?: number;
+  sleep?: (ms: number) => Promise<void>;
 }): LlmClient {
   return {
     async *stream(request): AsyncGenerator<LlmChunk> {
       const timeout = AbortSignal.timeout(timeoutMs);
       const signal = request.signal ? AbortSignal.any([timeout, request.signal]) : timeout;
-      const response = await fetchImpl(`${baseUrl.replace(/([^/])\/+$/, '$1')}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model,
-          messages: request.messages,
-          ...(request.tools.length > 0 && { tools: request.tools, tool_choice: 'auto' }),
-          stream: true,
-          temperature,
-          ...(request.promptCacheKey && { prompt_cache_key: request.promptCacheKey }),
-        }),
-        signal,
+      const body = JSON.stringify({
+        model,
+        messages: request.messages,
+        ...(request.tools.length > 0 && { tools: request.tools, tool_choice: 'auto' }),
+        stream: true,
+        temperature,
+        ...(request.promptCacheKey && { prompt_cache_key: request.promptCacheKey }),
       });
+      let response: Response;
+      for (let attempt = 0; ; attempt++) {
+        response = await fetchImpl(`${baseUrl.replace(/([^/])\/+$/, '$1')}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body,
+          signal,
+        });
+        const retryable = response.status === 429 || response.status >= 500;
+        if (response.ok || !retryable || attempt >= maxRetries || signal.aborted) break;
+        await response.body?.cancel().catch(() => undefined);
+        const header = response.headers.get('retry-after')?.trim();
+        const seconds = header && /^\d+(?:\.\d+)?$/.test(header) ? Number(header) : undefined;
+        await sleep(Math.min(seconds !== undefined ? seconds * 1_000 : 1_000 * 2 ** attempt, 30_000));
+      }
 
       if (!response.ok) {
         throw new Error(`Mistral ${response.status}: ${(await response.text()).slice(0, 500)}`);

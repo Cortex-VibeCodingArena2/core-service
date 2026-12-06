@@ -3,6 +3,7 @@ import { createReadWriteDb } from '../db/index.js';
 import { alerts, orgMembers, processes, processVersions } from '../db/schema.js';
 import { demoCompany, demoPersonas } from '../demo-data.js';
 import { SEED_ORG_MEMBERS } from './org.js';
+import { ensureAlertRecipients, withRecipients, type AlertInput } from './routing.js';
 import { EMPTY_SCOPE } from './types.js';
 import type { AlertRecord, GovernanceStore, OrgMember, ProcessRecord, ProcessVersion } from './types.js';
 
@@ -79,7 +80,7 @@ export const SEED_PROCESSES: ProcessRecord[] = [
       'Encadre toute dépense fournisseur supérieure à 2 500 € avant engagement ou règlement, afin d’éviter les engagements non budgétés et les doublons.',
     trigger:
       'Lors de la réception d’un devis ou d’une facture fournisseur supérieure à 2 500 € HT, ou d’une demande de changement de RIB',
-    owner: DIRECTION_OWNER,
+    owner: FINANCE_OWNER,
     status: 'validated',
     version: 1,
     sourceKind: 'google',
@@ -124,7 +125,7 @@ export const SEED_PROCESSES: ProcessRecord[] = [
       'Garantit la traçabilité des mises en production sur la facturation récurrente et impose une documentation partagée pour éviter tout point de défaillance unique.',
     trigger:
       'Avant toute mise en production ou modification de la passerelle SEPA et du moteur de facturation récurrente',
-    owner: DPO_OWNER,
+    owner: TECH_LEAD,
     status: 'validated',
     version: 1,
     sourceKind: 'report',
@@ -203,7 +204,7 @@ export const SEED_PROCESSES: ProcessRecord[] = [
   },
 ];
 
-export const SEED_ALERTS: AlertRecord[] = [
+const RAW_SEED_ALERTS: AlertInput[] = [
   {
     id: 'alert-proc-01',
     kind: 'process_drift',
@@ -219,7 +220,6 @@ export const SEED_ALERTS: AlertRecord[] = [
     rawExcerpt:
       'La facture cloud progresse de +12 % ce mois-ci à cause des environnements de staging laissés allumés la nuit. Projection de février à 162 400 € pour un seuil d’alerte de 150 000 € (trésorerie disponible : 184 250 €).',
     targetRoles: ['direction', 'finance'],
-    recipients: [],
     readBy: [],
   },
   {
@@ -236,7 +236,6 @@ export const SEED_ALERTS: AlertRecord[] = [
     rawExcerpt:
       'Un ticket support transféré contenait un IBAN et des numéros de téléphone personnels en clair. Contenu automatiquement mis en quarantaine avant indexation et signalé au DPO.',
     targetRoles: ['direction', 'hr_dpo'],
-    recipients: [],
     readBy: [],
   },
   {
@@ -255,10 +254,13 @@ export const SEED_ALERTS: AlertRecord[] = [
     rawExcerpt:
       `96 % des tickets et opérations sur la facturation SEPA (mandats XML ISO 20022, R-transactions, worker sepa-settlement) passent uniquement par ${SEPA_OWNER}, absent la semaine prochaine. Transfert prioritaire et consolidation du ticket TECH-042 requis.`,
     targetRoles: ['direction', 'tech', 'hr_dpo'],
-    recipients: [],
     readBy: [],
   },
 ];
+
+export const SEED_ALERTS: AlertRecord[] = RAW_SEED_ALERTS.map((alert) =>
+  withRecipients(alert, SEED_ORG_MEMBERS, SEED_PROCESSES),
+);
 
 export class MemoryGovernanceStore implements GovernanceStore {
   private readonly processMap = new Map<string, ProcessRecord>();
@@ -269,8 +271,8 @@ export class MemoryGovernanceStore implements GovernanceStore {
   constructor(seed = true) {
     if (seed) {
       for (const proc of SEED_PROCESSES) this.processMap.set(proc.id, structuredClone(proc));
-      for (const alert of SEED_ALERTS) this.alertMap.set(alert.id, structuredClone(alert));
       for (const member of SEED_ORG_MEMBERS) this.orgMap.set(member.id, structuredClone(member));
+      for (const alert of SEED_ALERTS) this.alertMap.set(alert.id, structuredClone(alert));
     }
   }
 
@@ -314,11 +316,23 @@ export class MemoryGovernanceStore implements GovernanceStore {
   }
 
   async listAlerts(): Promise<AlertRecord[]> {
-    return [...this.alertMap.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const sorted = [...this.alertMap.values()]
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((alert) => structuredClone(alert));
+    if (this.orgMap.size === 0 || !sorted.some((alert) => alert.recipients.length === 0)) {
+      return sorted;
+    }
+    const org = [...this.orgMap.values()];
+    const allProcesses = [...this.processMap.values()];
+    return sorted.map((alert) => ensureAlertRecipients(alert, org, allProcesses));
   }
 
   async getAlert(id: string): Promise<AlertRecord | null> {
-    return this.alertMap.get(id) ?? null;
+    const existing = this.alertMap.get(id);
+    if (!existing) return null;
+    const copy = structuredClone(existing);
+    if (copy.recipients.length > 0 || this.orgMap.size === 0) return copy;
+    return ensureAlertRecipients(copy, [...this.orgMap.values()], [...this.processMap.values()]);
   }
 
   async upsertAlert(record: AlertRecord, { preserveExisting = false } = {}): Promise<AlertRecord> {
@@ -490,12 +504,19 @@ export class PostgresGovernanceStore implements GovernanceStore {
 
   async listAlerts(): Promise<AlertRecord[]> {
     const rows = await this.readDb.select().from(alerts).orderBy(desc(alerts.createdAt));
-    return rows.map(toAlertRecord);
+    const mapped = rows.map(toAlertRecord);
+    if (!mapped.some((alert) => alert.recipients.length === 0)) return mapped;
+    const [org, allProcesses] = await Promise.all([this.listOrgMembers(), this.listProcesses()]);
+    return mapped.map((alert) => ensureAlertRecipients(alert, org, allProcesses));
   }
 
   async getAlert(id: string): Promise<AlertRecord | null> {
     const [row] = await this.readDb.select().from(alerts).where(eq(alerts.id, id)).limit(1);
-    return row ? toAlertRecord(row) : null;
+    if (!row) return null;
+    const mapped = toAlertRecord(row);
+    if (mapped.recipients.length > 0) return mapped;
+    const [org, allProcesses] = await Promise.all([this.listOrgMembers(), this.listProcesses()]);
+    return ensureAlertRecipients(mapped, org, allProcesses);
   }
 
   async upsertAlert(record: AlertRecord, { preserveExisting = false } = {}): Promise<AlertRecord> {
