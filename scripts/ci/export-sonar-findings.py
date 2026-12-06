@@ -4,12 +4,12 @@
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import os
 import sys
-import urllib.parse
-import urllib.request
 from pathlib import Path
+from urllib.parse import urlencode, urlsplit
 
 
 def main() -> int:
@@ -31,20 +31,27 @@ def main() -> int:
         )
         return 0
 
-    if not host.startswith(("http://", "https://")):
-        host = f"http://{host}"
-    host = host.rstrip("/")
+    server = urlsplit(host if "://" in host else f"http://{host}")
+    if (
+        server.scheme not in {"http", "https"} or not server.hostname
+        or server.username is not None or server.query or server.fragment
+    ):
+        sys.exit("[export-sonar] SONAR_HOST_URL must be an HTTP(S) server URL without credentials.")
 
     auth = base64.b64encode(f"{token}:".encode()).decode("ascii")
-    query = urllib.parse.urlencode(
-        {"componentKeys": project_key, "resolved": "false", "ps": "200"}
-    )
-    req = urllib.request.Request(
-        f"{host}/api/issues/search?{query}",
-        headers={"Authorization": f"Basic {auth}"},
-    )
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+    query = urlencode({"componentKeys": project_key, "resolved": "false", "ps": "200"})
+    path = f"{server.path.rstrip('/')}/api/issues/search?{query}"
+    client = http.client.HTTPSConnection if server.scheme == "https" else http.client.HTTPConnection
+    connection = client(server.hostname, server.port, timeout=20)
+    try:
+        connection.request("GET", path, headers={"Authorization": f"Basic {auth}"})
+        with connection.getresponse() as resp:
+            # Never follow a redirect with the SonarQube token.
+            if resp.status != 200:
+                sys.exit(f"[export-sonar] SonarQube returned HTTP {resp.status}.")
+            data = json.load(resp)
+    finally:
+        connection.close()
 
     findings = [
         {

@@ -186,6 +186,39 @@ class ExportSonarFindingsTests(unittest.TestCase):
             self.assertIn("skipping", res.stdout)
             self.assertFalse((Path(directory) / "ci-findings" / "sonarqube.json").exists())
 
+    def test_does_not_follow_sonar_redirects(self):
+        paths = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                paths.append(self.path)
+                self.send_response(302)
+                self.send_header("Location", "/another-endpoint")
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with tempfile.TemporaryDirectory() as directory:
+                    res = subprocess.run(
+                        [sys.executable, str(CI_SCRIPTS / "export-sonar-findings.py")],
+                        cwd=directory,
+                        env={**os.environ, "SONAR_HOST_URL": f"http://127.0.0.1:{server.server_port}",
+                             "SONAR_TOKEN": "test-token", "SONAR_PROJECT_KEY": "test-project"},
+                        capture_output=True, text=True, timeout=5, check=False,
+                    )
+                    self.assertNotEqual(res.returncode, 0)
+                    self.assertIn("HTTP 302", res.stderr)
+                    self.assertEqual(len(paths), 1)
+                    self.assertFalse((Path(directory) / "ci-findings" / "sonarqube.json").exists())
+            finally:
+                server.shutdown()
+                thread.join()
+
     def test_exports_issues_using_sonar_properties_fallback(self):
         captured = {}
 
