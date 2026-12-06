@@ -12,5 +12,5 @@ import { createHash } from 'node:crypto';
 export const STABLE_PREFIX_END = '\n\n<!-- fin du préfixe stable -->\n\n';
 
 export function promptCacheKey(stablePrefix: string): string {
-  return `cortex-core-${createHash('sha256').update(stablePrefix).digest('hex').slice(0, 24)}`;
+  return `ajna-core-${createHash('sha256').update(stablePrefix).digest('hex').slice(0, 24)}`;
 }

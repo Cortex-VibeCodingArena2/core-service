@@ -18,7 +18,7 @@ const TOKEN = 'x'.repeat(32);
 function authHeaders(id: string, role: string) {
   return {
     'x-user-id': id,
-    'x-user-email': `${id}@cortex-demo.fr`,
+    'x-user-email': `${id}@ajna.fr`,
     'x-user-role': role,
     'content-type': 'application/json',
   };

@@ -41,14 +41,14 @@
       "source_id": "tresorerie-t1",
       "source_url": "https://docs.google.com/document/d/tresorerie-t1/edit",
       "owner_user_id": "claire",
-      "author": { "id": "claire", "name": "Claire", "email": "claire@cortex-demo.fr", "role": "finance", "service": "Finance" },
+      "author": { "id": "claire", "name": "Claire", "email": "claire@ajna.fr", "role": "finance", "service": "Finance" },
       "title": "Trésorerie et prévision financière T1",
       "content": "Disponible : 184 250 €. Projection février : 162 400 € pour un seuil d'alerte de 150 000 €. Dérive cloud : +12 % sur les environnements de test.",
       "content_type": "doc",
       "permissions": {
         "visibility": "restricted",
         "read_users": ["alexandre", "claire"],
-        "read_emails": ["alexandre@cortex-demo.fr", "claire@cortex-demo.fr"],
+        "read_emails": ["alexandre@ajna.fr", "claire@ajna.fr"],
         "read_roles": ["direction", "finance"],
         "read_services": []
       },
@@ -63,14 +63,14 @@
       "source_id": "deploy-facturation",
       "source_url": "https://docs.google.com/document/d/deploy-facturation/edit",
       "owner_user_id": "thomas",
-      "author": { "id": "thomas", "name": "Thomas", "email": "thomas@cortex-demo.fr", "role": "tech", "service": "Tech" },
+      "author": { "id": "thomas", "name": "Thomas", "email": "thomas@ajna.fr", "role": "tech", "service": "Tech" },
       "title": "Procédure de déploiement — service de facturation",
       "content": "Comment déployer la facturation : valider les tests et migrations SQL sur staging, puis lancer le pipeline sur develop et vérifier /readyz.",
       "content_type": "doc",
       "permissions": {
         "visibility": "domain",
         "read_users": ["thomas"],
-        "read_emails": ["thomas@cortex-demo.fr"],
+        "read_emails": ["thomas@ajna.fr"],
         "read_roles": ["tech", "direction"],
         "read_services": []
       },

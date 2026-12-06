@@ -1,6 +1,6 @@
 # core-service
 
-Le cerveau de Cortex : reçoit les données (`POST /internal/ingest`), les indexe dans un RAG à deux corpus et répond via un agent unique (Mistral) qui vérifie lui-même ses affirmations sur les sources (skill `verification`). Joignable uniquement par l'api-gateway, qui lui transmet l'identité (`x-user-id`, `x-user-role`, `x-user-email`).
+Le cerveau d'Ajna : reçoit les données (`POST /internal/ingest`), les indexe dans un RAG à deux corpus et répond via un agent unique (Mistral) qui vérifie lui-même ses affirmations sur les sources (skill `verification`). Joignable uniquement par l'api-gateway, qui lui transmet l'identité (`x-user-id`, `x-user-role`, `x-user-email`).
 
 ## Lancer
 

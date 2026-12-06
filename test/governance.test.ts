@@ -23,7 +23,7 @@ function makeApp() {
 function authHeaders(id: string, role: string) {
   return {
     'x-user-id': id,
-    'x-user-email': `${id}@cortex-demo.fr`,
+    'x-user-email': `${id}@ajna.fr`,
     'x-user-role': role,
     'content-type': 'application/json',
   };
@@ -460,7 +460,7 @@ test('evaluateIngestedEvents uses LLM for drift detection, respects rule severit
     source_tool: 'gmail',
     source_id: 'msg-po-1',
     owner_user_id: 'sophie',
-    author: { id: 'sophie', name: 'Sophie Garnier', email: 'sophie.garnier@cortex-demo.fr', role: 'finance', service: 'Finance' },
+    author: { id: 'sophie', name: 'Sophie Garnier', email: 'sophie.garnier@ajna.fr', role: 'finance', service: 'Finance' },
     title: 'Commande fournisseur CloudScale',
     content: 'J’ai confirmé la facture de 4 800 € au fournisseur dès aujourd’hui.',
   });
@@ -492,7 +492,7 @@ test('evaluateIngestedEvents uses LLM for drift detection, respects rule severit
     source_tool: 'gmail',
     source_id: 'msg-po-regex',
     owner_user_id: 'sophie',
-    author: { id: 'sophie', name: 'Sophie Garnier', email: 'sophie.garnier@cortex-demo.fr', role: 'finance', service: 'Finance' },
+    author: { id: 'sophie', name: 'Sophie Garnier', email: 'sophie.garnier@ajna.fr', role: 'finance', service: 'Finance' },
     title: 'Facture fournisseur 3 900 €',
     content: 'Bon de commande de 3 900 € envoyé sans double validation.',
   });
@@ -565,7 +565,7 @@ test('POST /internal/ingest wires app LLM and computes recipients for drift and 
       source_tool: 'google_drive',
       source_id: `sepa-doc-${n}`,
       owner_user_id: 'marc',
-      author: { id: 'marc', name: 'Marc Lefèvre', email: 'marc.lefevre@cortex-demo.fr', role: 'tech', service: 'Tech' },
+      author: { id: 'marc', name: 'Marc Lefèvre', email: 'marc.lefevre@ajna.fr', role: 'tech', service: 'Tech' },
       title: `Runbook déploiement SEPA #${n}`,
       content: `Procédure de déploiement en prod sur la passerelle SEPA (partie ${n}).`,
       metadata: { topic: 'Passerelle SEPA' },
