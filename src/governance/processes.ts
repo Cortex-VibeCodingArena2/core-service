@@ -48,6 +48,63 @@ export function referenceProcesses(
 // Normalisation de la sortie du modèle
 // ---------------------------------------------------------------------------
 
+function plainProcessText(text: string): string {
+  return text
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, '$1 ($2)')
+    .replace(/(\*\*|__|\x60)([^\n]+?)\1/g, '$2')
+    .trim();
+}
+
+function plainProcessSteps(steps: readonly string[]): string[] {
+  const result: string[] = [];
+  let groupIndex: number | undefined;
+
+  for (const rawStep of steps) {
+    const lines = rawStep.trimEnd().split(/\r?\n/);
+    for (const [index, rawLine] of lines.entries()) {
+      const line = rawLine.trim();
+      const bullet = /^[-*+•]\s+/.test(line);
+      const numbered = /^\d+[.)]\s+/.test(line);
+      const text = plainProcessText(line.replace(/^(?:\d+[.)]|[-*+•])\s+/, ''));
+      if (!text) continue;
+
+      if (groupIndex !== undefined && (bullet || (index > 0 && !numbered))) {
+        const group = result[groupIndex]!;
+        if (group.length + text.length + 1 <= 500) {
+          result[groupIndex] = group + ' ' + text;
+          continue;
+        }
+      }
+
+      result.push(text);
+      groupIndex = text.endsWith(':') || text.endsWith('：') ? result.length - 1 : undefined;
+    }
+  }
+  return result;
+}
+
+export function cleanLegacyProcessDraft(process: ProcessRecord): ProcessRecord {
+  if (process.status !== 'draft') return process;
+  const hasMarkdown = [process.title, process.department, process.summary, ...process.steps, ...process.rules.map((rule) => rule.text)]
+    .some((text) => plainProcessText(text) !== text.trim());
+  if (!hasMarkdown) return process;
+
+  const steps = plainProcessSteps(process.steps);
+  return {
+    ...process,
+    title: plainProcessText(process.title) || process.title,
+    department: plainProcessText(process.department) || process.department,
+    summary: plainProcessText(process.summary),
+    steps: steps.length > 0 ? steps : process.steps,
+    rules: process.rules.map((rule) => ({ ...rule, text: plainProcessText(rule.text) || rule.text })),
+  };
+}
+
+function modelText(value: unknown): unknown {
+  return typeof value === 'string' ? plainProcessText(value) : value;
+}
+
 function str(value: unknown, max: number): string | undefined {
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
@@ -82,10 +139,10 @@ function parseRules(value: unknown, idPrefix: string, previous: readonly Process
   value.forEach((item, i) => {
     if (!item || typeof item !== 'object') return;
     const raw = item as Record<string, unknown>;
-    const text = str(raw['text'], 500);
+    const text = str(modelText(raw['text']), 500);
     if (!text) return;
     const keptId = typeof raw['id'] === 'string' && known.has(raw['id']) ? raw['id'] : undefined;
-    const signal = str(raw['signal'], 300);
+    const signal = str(modelText(raw['signal']), 300);
     rules.push({
       id: keptId ?? `${idPrefix}-${i + 1}`,
       text,
@@ -107,13 +164,13 @@ function mergeModelOutput(
   parsed: Record<string, unknown>,
   { catalogIds, forcedDepartment, rulePrefix }: { catalogIds: ReadonlySet<string>; forcedDepartment?: string; rulePrefix: string },
 ): ProcessRecord {
-  const trigger = str(parsed['trigger'], 300);
+  const trigger = str(modelText(parsed['trigger']), 300);
   const merged: ProcessRecord = {
     ...base,
-    title: str(parsed['title'], 200) ?? base.title,
-    department: forcedDepartment?.trim() || str(parsed['department'], 100) || base.department,
-    summary: str(parsed['summary'], 2_000) ?? base.summary,
-    steps: strList(parsed['steps'], MAX_STEPS, 500) ?? base.steps,
+    title: str(modelText(parsed['title']), 200) ?? base.title,
+    department: forcedDepartment?.trim() || str(modelText(parsed['department']), 100) || base.department,
+    summary: str(modelText(parsed['summary']), 2_000) ?? base.summary,
+    steps: strList(Array.isArray(parsed['steps']) ? plainProcessSteps(parsed['steps'].filter((step): step is string => typeof step === 'string')) : undefined, MAX_STEPS, 500) ?? base.steps,
     rules: parseRules(parsed['rules'], rulePrefix, base.rules) ?? base.rules,
     appliesTo: parseScope(parsed['appliesTo'], base.appliesTo),
     calls: 'calls' in parsed ? parseCalls(parsed['calls'], catalogIds, base.id) : base.calls,
@@ -229,6 +286,7 @@ export async function draftProcessFromDocument({
   if (!llm) return fallback;
 
   const system = [
+    '?cris les champs en texte brut, sans Markdown, puces ou num?rotation. Une action concr?te par ?tape, avec ses conditions dans la m?me cha?ne. Aucun titre seul.',
     "Tu aides un dirigeant ou un manager à formaliser un processus d'entreprise à partir d'un document qu'il fournit.",
     "Reprends uniquement ce que dit le document : n'invente aucune étape, aucun seuil, aucune personne. S'il manque une information, laisse-la de côté.",
     'Les étapes sont ordonnées et courtes. Les règles sont atomiques et vérifiables dans un mail ou un document ; "critical" seulement pour ce que le document rend obligatoire.',
@@ -301,6 +359,7 @@ export async function refineProcess({
     calls: process.calls,
   };
   const system = [
+    '?cris les champs en texte brut, sans Markdown, puces ou num?rotation. Une action concr?te par ?tape, avec ses conditions dans la m?me cha?ne. Aucun titre seul.',
     "Tu modifies un processus d'entreprise selon la consigne de son responsable.",
     "Change uniquement ce que demande la consigne et garde tout le reste tel quel, y compris l'\"id\" des règles conservées.",
     'Si la consigne est ambiguë, applique l\'interprétation la plus prudente et dis-le dans "changes".',
