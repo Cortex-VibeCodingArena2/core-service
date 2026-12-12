@@ -1190,7 +1190,7 @@ test('createMistralClient answering 401 falls back to regex: the 3 demo drifts s
   assert.ok(urls.every((u) => u === 'https://api.mistral.ai/v1/chat/completions'));
 });
 
-test('LLM configured but no candidate process: an event the regex flags is skipped (no LLM call, no fallback) — documents current behaviour', async () => {
+test('LLM configured but no candidate process: the regex match is submitted to the LLM, with regex fallback on LLM failure', async () => {
   const validated = SEED_PROCESSES.filter((p) => p.status === 'validated');
   // Mot-clé « relecture » : signal Tech pour la regex, mais aucun mot de la présélection (prod, déploiement, hotfix…).
   const pageEvent = event({
@@ -1210,17 +1210,26 @@ test('LLM configured but no candidate process: an event the regex flags is skipp
   await evaluateIngestedEvents({ events: [pageEvent], governance: withoutLlm });
   assert.deepEqual((await withoutLlm.listAlerts()).map((a) => a.relatedProcessId), ['proc-sepa-02']);
 
-  // Avec un LLM qui répondrait « écart » : jamais interrogé, aucune alerte.
+  // Avec un LLM : le processus trouvé par la regex lui est soumis, et son verdict fait foi.
+  const sepa = validated.find((p) => p.id === 'proc-sepa-02')!;
+  const ruleId = sepa.rules[0]!.id;
   const withLlm = await makeSeededGovernanceStore();
-  const scripted = captureLlm(() => JSON.stringify({ drift: true, processId: 'proc-sepa-02', ruleId: 'r-sepa-1', evidence: 'sans relecture', explanation: 'x' }));
+  const scripted = captureLlm(() => JSON.stringify({ drift: true, processId: 'proc-sepa-02', ruleId, evidence: 'sans relecture', explanation: 'Publication sans relecture.' }));
   await evaluateIngestedEvents({ events: [pageEvent], governance: withLlm, llm: scripted.llm });
-  assert.equal(scripted.calls.length, 0);
-  assert.equal((await withLlm.listAlerts()).length, 0);
+  assert.equal(scripted.calls.length, 1);
+  assert.deepEqual((await withLlm.listAlerts()).map((a) => a.relatedProcessId), ['proc-sepa-02']);
 
-  // Avec une clé 401 : pas non plus de repli regex, car le `continue` précède l'appel au LLM.
+  // Le LLM peut écarter un faux positif de la regex.
+  const rejected = await makeSeededGovernanceStore();
+  const noDrift = captureLlm(() => JSON.stringify({ drift: false }));
+  await evaluateIngestedEvents({ events: [pageEvent], governance: rejected, llm: noDrift.llm });
+  assert.equal(noDrift.calls.length, 1);
+  assert.equal((await rejected.listAlerts()).length, 0);
+
+  // Avec une clé 401 : le repli regex s'applique comme sans LLM.
   const unauthorized = mistralUnauthorized();
   const with401 = await makeSeededGovernanceStore();
   await evaluateIngestedEvents({ events: [pageEvent], governance: with401, llm: unauthorized.llm });
-  assert.equal(unauthorized.urls.length, 0);
-  assert.equal((await with401.listAlerts()).length, 0);
+  assert.equal(unauthorized.urls.length, 1);
+  assert.deepEqual((await with401.listAlerts()).map((a) => a.relatedProcessId), ['proc-sepa-02']);
 });
