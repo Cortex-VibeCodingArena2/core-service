@@ -846,3 +846,33 @@ test('process trigger: seeded values, create/update/clear, validation >300 chars
     'x'.repeat(300),
   );
 });
+
+test('POST /processes/draft: LLM answering with non-JSON text gives the same response as no LLM (trigger null, numbered steps kept, same conflicts)', async () => {
+  const reportText = '1. Chiffrer le besoin du client.\n2. Faire relire le devis avant envoi.';
+  const body = JSON.stringify({ topic: 'Demande de devis client', reportText, sourceKind: 'google' });
+  const draft = async (app: ReturnType<typeof createApp>) => {
+    const res = await app.request('/processes/draft', { method: 'POST', headers: authHeaders('alexandre', 'direction'), body });
+    assert.equal(res.status, 201);
+    const { process, conflicts } = (await res.json()) as { process: Record<string, unknown>; conflicts: unknown };
+    // id et horodatage sont générés à chaque brouillon.
+    const { id, updatedAt, ...comparable } = process;
+    assert.match(String(id), /^proc-/);
+    assert.ok(updatedAt);
+    return { process: comparable, conflicts };
+  };
+
+  const withoutLlm = await draft(createApp({ internalToken: TOKEN, governance: new MemoryGovernanceStore(true) }));
+
+  const nonJson = scriptedLlm(() => 'Voici le processus : chiffrer le besoin puis faire relire le devis. Bonne journée !');
+  const withNonJson = await draft(createApp({
+    internalToken: TOKEN,
+    governance: new MemoryGovernanceStore(true),
+    agent: { llm: nonJson.llm, search: async () => [] },
+  }));
+
+  // Rédaction du brouillon + détection de conflits : les deux reçoivent du texte non JSON.
+  assert.equal(nonJson.calls, 2);
+  assert.equal(withNonJson.process['trigger'], null);
+  assert.deepEqual(withNonJson.process['steps'], ['Chiffrer le besoin du client.', 'Faire relire le devis avant envoi.']);
+  assert.deepEqual(withNonJson, withoutLlm);
+});

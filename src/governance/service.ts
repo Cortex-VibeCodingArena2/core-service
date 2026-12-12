@@ -705,8 +705,15 @@ export async function evaluateIngestedEvents({
       continue;
     }
 
-    const candidates = selectCandidateProcesses(event, validated, 3);
-    if (candidates.length === 0) continue;
+    let candidates = selectCandidateProcesses(event, validated, 3);
+    if (candidates.length === 0) {
+      // La présélection LLM est plus étroite que la regex : on soumet au LLM le processus que la regex
+      // aurait signalé, pour qu'un écart détecté sans LLM ne disparaisse pas une fois le LLM configuré
+      // (et que le repli regex s'applique encore si le LLM échoue, ex. clé 401).
+      const regexProc = selectRegexDriftProcess(event, validated);
+      if (!regexProc) continue;
+      candidates = [regexProc];
+    }
 
     const verdict = await evaluateDriftWithLlm(llm, event, candidates, validated, signal);
     if (verdict.ok) {

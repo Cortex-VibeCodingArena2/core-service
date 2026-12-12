@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createFakeLlm } from '../src/agent/fake-llm.js';
+import { createMistralClient } from '../src/agent/mistral.js';
 import type { LlmChunk, LlmClient } from '../src/agent/types.js';
 import { createApp, createGovernanceQueue } from '../src/app.js';
 import { SEED_ORG_MEMBERS } from '../src/governance/org.js';
@@ -1127,4 +1128,108 @@ test('evaluateDriftWithLlm keeps a real drift quoted with an ellipsis and reject
   );
   const rejected = await evaluateDriftWithLlm(absence.llm, ev, candidates);
   assert.deepEqual(rejected, { ok: true, drift: false });
+});
+
+// --- Clé Mistral refusée (401) : le vrai client est branché sur la détection d'écarts ---
+
+function mistralUnauthorized() {
+  const urls: string[] = [];
+  const llm = createMistralClient({
+    apiKey: 'cle-revoquee',
+    model: 'mistral-medium-latest',
+    fetchImpl: async (url) => {
+      urls.push(String(url));
+      return new Response('{"message":"Unauthorized"}', { status: 401, headers: { 'Content-Type': 'application/json' } });
+    },
+    // Un 401 n'est pas réessayé : toute attente serait un bug.
+    sleep: async () => { throw new Error('un 401 ne doit pas être réessayé'); },
+  });
+  return { llm, urls };
+}
+
+test('createMistralClient answering 401 falls back to regex: the 3 demo drifts still raise warning alerts, once per event', async () => {
+  const governance = await makeSeededGovernanceStore();
+  const events = [
+    DEMO_PROCEDURE_ACHATS,
+    DEMO_DEPLOY_DOC,
+    DEMO_SEPA_RUNBOOK,
+    DEMO_MAILS['bdc-4200-demande']!,
+    DEMO_MAILS['bdc-4200-validation-claire']!,
+    DEMO_MAILS['bdc-4200-validation-alexandre']!,
+    DEMO_MAILS['bdc-6800-envoi']!,
+    DEMO_MAILS['bdc-6800-accord-oral']!,
+    DEMO_MAILS['rib-fournisseur-demande']!,
+    DEMO_MAILS['rib-fournisseur-virement']!,
+    DEMO_MAILS['sepa-hotfix-sans-revue']!,
+  ];
+  const { llm, urls } = mistralUnauthorized();
+
+  await evaluateIngestedEvents({ events, governance, llm });
+
+  const alerts = (await governance.listAlerts()).sort((a, b) => a.id.localeCompare(b.id));
+  assert.deepEqual(
+    alerts.map((a) => ({ id: a.id, processId: a.relatedProcessId, severity: a.severity, kind: a.kind })),
+    [
+      { id: 'alert-drift-proc-billing-01-bdc-6800-accord-oral', processId: 'proc-billing-01', severity: 'warning', kind: 'process_drift' },
+      { id: 'alert-drift-proc-billing-01-rib-fournisseur-virement', processId: 'proc-billing-01', severity: 'warning', kind: 'process_drift' },
+      { id: 'alert-drift-proc-sepa-02-sepa-hotfix-sans-revue', processId: 'proc-sepa-02', severity: 'warning', kind: 'process_drift' },
+    ],
+  );
+  for (const alert of alerts) {
+    assert.match(alert.shortContext, /^Écart vis-à-vis de « .+ »$/, 'contexte du repli regex, sans citation du LLM');
+    assert.notEqual(alert.recipients.length, 0);
+  }
+
+  // Le LLM a bien été tenté (une fois, sans réessai) pour chaque événement non-référence ayant des candidats.
+  const validated = SEED_PROCESSES.filter((p) => p.status === 'validated');
+  const expectedCalls = events.filter(
+    (e) => !isReferenceDocument(e) && selectCandidateProcesses(e, validated, 3).length > 0,
+  ).length;
+  assert.ok(expectedCalls >= 3);
+  assert.equal(urls.length, expectedCalls);
+  assert.ok(urls.every((u) => u === 'https://api.mistral.ai/v1/chat/completions'));
+});
+
+test('LLM configured but no candidate process: the regex match is submitted to the LLM, with regex fallback on LLM failure', async () => {
+  const validated = SEED_PROCESSES.filter((p) => p.status === 'validated');
+  // Mot-clé « relecture » : signal Tech pour la regex, mais aucun mot de la présélection (prod, déploiement, hotfix…).
+  const pageEvent = event({
+    source_tool: 'gmail',
+    source_id: 'msg-page-sans-relecture',
+    content_type: 'message',
+    owner_user_id: 'marc',
+    author: { id: 'marc', name: 'Marc Lefèvre', email: 'marc.lefevre@cortex-demo.fr', role: 'tech', service: null },
+    title: 'Note',
+    content: 'La page a été publiée sans relecture.',
+  });
+  assert.equal(selectRegexDriftProcess(pageEvent, validated)?.id, 'proc-sepa-02');
+  assert.deepEqual(selectCandidateProcesses(pageEvent, validated, 3), []);
+
+  // Sans LLM : la regex signale l'événement.
+  const withoutLlm = await makeSeededGovernanceStore();
+  await evaluateIngestedEvents({ events: [pageEvent], governance: withoutLlm });
+  assert.deepEqual((await withoutLlm.listAlerts()).map((a) => a.relatedProcessId), ['proc-sepa-02']);
+
+  // Avec un LLM : le processus trouvé par la regex lui est soumis, et son verdict fait foi.
+  const sepa = validated.find((p) => p.id === 'proc-sepa-02')!;
+  const ruleId = sepa.rules[0]!.id;
+  const withLlm = await makeSeededGovernanceStore();
+  const scripted = captureLlm(() => JSON.stringify({ drift: true, processId: 'proc-sepa-02', ruleId, evidence: 'sans relecture', explanation: 'Publication sans relecture.' }));
+  await evaluateIngestedEvents({ events: [pageEvent], governance: withLlm, llm: scripted.llm });
+  assert.equal(scripted.calls.length, 1);
+  assert.deepEqual((await withLlm.listAlerts()).map((a) => a.relatedProcessId), ['proc-sepa-02']);
+
+  // Le LLM peut écarter un faux positif de la regex.
+  const rejected = await makeSeededGovernanceStore();
+  const noDrift = captureLlm(() => JSON.stringify({ drift: false }));
+  await evaluateIngestedEvents({ events: [pageEvent], governance: rejected, llm: noDrift.llm });
+  assert.equal(noDrift.calls.length, 1);
+  assert.equal((await rejected.listAlerts()).length, 0);
+
+  // Avec une clé 401 : le repli regex s'applique comme sans LLM.
+  const unauthorized = mistralUnauthorized();
+  const with401 = await makeSeededGovernanceStore();
+  await evaluateIngestedEvents({ events: [pageEvent], governance: with401, llm: unauthorized.llm });
+  assert.equal(unauthorized.urls.length, 1);
+  assert.deepEqual((await with401.listAlerts()).map((a) => a.relatedProcessId), ['proc-sepa-02']);
 });
