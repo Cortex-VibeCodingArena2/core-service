@@ -176,3 +176,18 @@ test('ingestor uses KnowledgeStore.withDocumentLock when provided', async () => 
   await ingest([event({ source_id: 'lock-doc' })], []);
   assert.deepEqual(lockedKeys, ['google:google_drive:lock-doc']);
 });
+
+test('rejects a body over 8 MiB with 413 request_too_large (valid internal token)', async () => {
+  const { post, store } = setup();
+  const oversized = event({ content: 'x'.repeat(8 * 1024 * 1024 + 1) });
+  const res = await post({ events: [oversized] });
+  assert.equal(res.status, 413);
+  assert.deepEqual(await res.json(), { error: 'request_too_large' });
+  assert.equal((await store.stats()).documents, 0);
+});
+
+test('checks the internal token before the body size (no 413 for an unauthenticated oversized body)', async () => {
+  const { post } = setup();
+  const res = await post({ events: [event({ content: 'x'.repeat(8 * 1024 * 1024 + 1) })] }, 'y'.repeat(40));
+  assert.equal(res.status, 401);
+});
