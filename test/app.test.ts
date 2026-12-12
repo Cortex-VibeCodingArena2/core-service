@@ -299,3 +299,99 @@ test('answer cache bounds entries and evicts oldest after pruning expired', () =
   configureAnswerCache({ ttlSeconds: 3600, maxEntries: 500 });
   clearAnswerCache();
 });
+
+// --- /chat : erreurs du LLM (ex. clé Mistral refusée en 401) ---
+
+const CITED_PASSAGE = {
+  documentKey: 'google:google_drive:cv-policy',
+  title: 'Politique conservation CV',
+  url: null,
+  excerpt: 'On conserve les CV des candidats non retenus pendant 2 ans maximum.',
+  score: 1,
+  contentType: 'doc',
+  author: 'alice@helios.fr',
+  timestamp: '2026-12-01T00:00:00.000Z',
+  metadata: {},
+};
+
+function chatWithLlm(llm: LlmClient) {
+  const thomas = DEMO_PROFILES['thomas']!;
+  const app = createApp({
+    internalToken: TOKEN,
+    // Le RAG renvoie un passage citable : une réponse partielle citant [S1] serait mise en cache si le code le permettait.
+    agent: { llm, search: async () => [CITED_PASSAGE] },
+  });
+  return app.request('/chat', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-user-id': thomas.id, 'x-user-role': thomas.role, 'x-user-email': thomas.email },
+    body: JSON.stringify({ message: 'Combien de temps on garde les CV ?' }),
+  });
+}
+
+function parseSse(raw: string): Array<{ event: string; data: string }> {
+  return raw.split('\n\n').filter((block) => block.trim() !== '').map((block) => ({
+    event: /^event: (.*)$/m.exec(block)?.[1] ?? '',
+    data: /^data: (.*)$/m.exec(block)?.[1] ?? '',
+  }));
+}
+
+test('/chat: LLM qui échoue avant tout delta (401) → event: error agent_failed, flux fermé, rien en cache', async () => {
+  clearAnswerCache();
+  const originalError = console.error;
+  const logged: unknown[][] = [];
+  console.error = (...args: unknown[]) => { logged.push(args); };
+  try {
+    const llm: LlmClient = {
+      async *stream() {
+        throw new Error('Mistral 401: {"message":"Unauthorized"}');
+      },
+    };
+    const res = await chatWithLlm(llm);
+    assert.equal(res.status, 200);
+    const raw = await res.text(); // se résout seulement si le flux SSE est fermé
+    const events = parseSse(raw);
+    assert.deepEqual(events.map((e) => e.event), ['error']);
+    assert.deepEqual(JSON.parse(events[0]!.data), { error: 'agent_failed' });
+    // Le détail de l'erreur amont (corps du 401) ne fuit pas vers le client.
+    assert.doesNotMatch(raw, /Mistral|Unauthorized|401/);
+    assert.equal(logged.length, 1);
+    assert.equal(answerCacheSize(), 0);
+  } finally {
+    console.error = originalError;
+    clearAnswerCache();
+  }
+});
+
+test('/chat: LLM qui émet un delta puis échoue → delta, puis event: error agent_failed, pas de done, réponse partielle jamais en cache', async () => {
+  clearAnswerCache();
+  const originalError = console.error;
+  console.error = () => undefined;
+  try {
+    let calls = 0;
+    const llm: LlmClient = {
+      async *stream() {
+        calls += 1;
+        yield { type: 'text', text: 'Les CV sont conservés 2 ans [S1]' };
+        throw new Error('Mistral stream interrupted');
+      },
+    };
+    const res = await chatWithLlm(llm);
+    assert.equal(res.status, 200);
+    const raw = await res.text();
+    const events = parseSse(raw);
+    assert.deepEqual(events.map((e) => e.event), ['delta', 'error']);
+    assert.deepEqual(JSON.parse(events[1]!.data), { error: 'agent_failed' });
+    assert.doesNotMatch(raw, /event: done/);
+    assert.doesNotMatch(raw, /interrupted/);
+    assert.equal(answerCacheSize(), 0);
+
+    // Même question ensuite : le LLM est rappelé (aucune réponse partielle servie depuis le cache).
+    const retry = await chatWithLlm(llm);
+    assert.equal(calls, 2);
+    assert.deepEqual(parseSse(await retry.text()).map((e) => e.event), ['delta', 'error']);
+    assert.equal(answerCacheSize(), 0);
+  } finally {
+    console.error = originalError;
+    clearAnswerCache();
+  }
+});
